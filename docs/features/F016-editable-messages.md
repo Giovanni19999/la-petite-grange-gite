@@ -1,7 +1,7 @@
 ---
 id: F016
 title: "Scheduled and manual messages, owners' own templates, template versions"
-status: frozen
+status: implemented
 version: 2
 adr: [ADR-0010, ADR-0015, ADR-0019, ADR-0021, ADR-0023]
 ---
@@ -95,7 +95,15 @@ Feature: Scheduled and manual messages
 
 | Scenario | Test |
 |---|---|
-| F016-S01 → S09 | to be filled in when implemented |
+| F016-S01 | `Back/tests/scheduled.rs::f016_s01_*`, `Front/src/app/features/admin/templates/templates.page.spec.ts` |
+| F016-S02 | `Back/src/domain/templates.rs::tests::f007_s12_*`, `Back/tests/bookings.rs::f007_s12_*` |
+| F016-S03 | `Back/src/application/templates.rs::tests::f007_s13_*`, `Back/tests/bookings.rs::f007_s13_*` |
+| F016-S04 | `Back/src/domain/templates.rs::tests::f016_s04_s05_moments`, `Back/tests/scheduled.rs::f016_s04_s07_*`, `Front/src/app/features/admin/templates/templates.page.spec.ts` |
+| F016-S05 | `Back/src/domain/templates.rs::tests::f016_s04_s05_moments`, `Back/tests/scheduled.rs::f016_s05_s09_*` |
+| F016-S06 | `Back/tests/scheduled.rs::f016_s06_*`, `Front/src/app/features/admin/bookings/bookings.page.spec.ts` |
+| F016-S07 | `Back/tests/scheduled.rs::f016_s04_s07_*` |
+| F016-S08 | `Back/src/domain/templates.rs::tests::f016_s08_*`, `Back/tests/scheduled.rs::f016_s08_*`, `Front/src/app/features/admin/templates/templates.page.spec.ts` |
+| F016-S09 | `Back/src/application/templates.rs::tests::f016_s09_*`, `Back/tests/scheduled.rs::f016_s05_s09_*`, `Front/src/app/features/admin/templates/templates.page.spec.ts` |
 
 ## Changelog
 
