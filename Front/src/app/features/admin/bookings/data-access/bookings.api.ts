@@ -104,6 +104,21 @@ export interface BookingDetail {
   }[];
 }
 
+/** A manual message filled with the booking (F016). */
+export interface ManualDraft {
+  name: string;
+  /** Body in HTML, without the layout. */
+  email: { subject: string; body: string } | null;
+  sms: string | null;
+  already_sent: boolean;
+}
+
+export interface ManualSend {
+  email: { subject: string; body: string } | null;
+  sms: string | null;
+  again: boolean;
+}
+
 export interface PaymentInput {
   amount: number;
   paid_on: IsoDate;
@@ -148,6 +163,15 @@ export class BookingsApi {
 
   updateGuest(id: number, guest: Guest, arrivalTime: number): Observable<void> {
     return this.http.put<void>(`${BASE}/${id}/guest`, { guest, arrival_time: arrivalTime });
+  }
+
+  /** A template sent by hand, filled with the booking (F016). */
+  manualDraft(id: number, code: string): Observable<ManualDraft> {
+    return this.http.get<ManualDraft>(`${BASE}/${id}/manual/${code}`);
+  }
+
+  sendManual(id: number, code: string, message: ManualSend): Observable<void> {
+    return this.http.post<void>(`${BASE}/${id}/manual/${code}`, message);
   }
 
   /** More time to pay the balance (F008). */

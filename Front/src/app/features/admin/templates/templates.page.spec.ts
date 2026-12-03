@@ -4,32 +4,47 @@ import { ApplicationRef } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
+import { vi } from 'vitest';
 
 import { smsCount } from './data-access/sms-count';
-import { MessageTemplate } from './data-access/templates.api';
-import { TemplatesPage } from './templates.page';
+import { MessageTemplate, describeMoment } from './data-access/templates.api';
+import { TemplatesPage, momentFrom } from './templates.page';
+
+const URL = '/api/admin/templates';
 
 const TEMPLATES: MessageTemplate[] = [
   {
-    kind: 'booking_confirmed',
-    label: 'Réservation confirmée',
+    code: 'booking_confirmed',
+    name: 'Réservation confirmée',
     recipient: 'guest',
+    moment: { kind: 'event', days: 0, time: 0 },
+    active: true,
+    system: true,
     variables: [{ name: 'voyageur.prenom', label: 'Prénom du voyageur' }],
-    channels: [
+    texts: [
+      { channel: 'email', lang: 'en', subject: 'Confirmed', body: '<p>Hello</p>', changed: false },
       {
         channel: 'email',
-        texts: [
-          { lang: 'fr', subject: 'Confirmée', body: '<p>Bonjour</p>', changed: false },
-          { lang: 'en', subject: 'Confirmed', body: '<p>Hello</p>', changed: false },
-        ],
+        lang: 'fr',
+        subject: 'Confirmée',
+        body: '<p>Bonjour</p>',
+        changed: false,
       },
-      {
-        channel: 'sms',
-        texts: [
-          { lang: 'fr', subject: '', body: 'Réservation confirmée', changed: true },
-          { lang: 'en', subject: '', body: '', changed: false },
-        ],
-      },
+      { channel: 'sms', lang: 'en', subject: '', body: '', changed: false },
+      { channel: 'sms', lang: 'fr', subject: '', body: 'Réservation confirmée', changed: true },
+    ],
+  },
+  {
+    code: 'practical_info',
+    name: 'Infos pratiques',
+    recipient: 'guest',
+    moment: { kind: 'before_arrival', days: 2, time: 600 },
+    active: true,
+    system: true,
+    variables: [{ name: 'voyageur.prenom', label: 'Prénom du voyageur' }],
+    texts: [
+      { channel: 'email', lang: 'fr', subject: 'Infos', body: '<p>Accès</p>', changed: false },
+      { channel: 'sms', lang: 'fr', subject: '', body: 'Bonjour', changed: false },
     ],
   },
 ];
@@ -47,7 +62,25 @@ describe('F007 SMS counter', () => {
   });
 });
 
-describe('F007 templates page', () => {
+describe('F016 moments', () => {
+  it('describes and reads the moments', () => {
+    expect(describeMoment({ kind: 'before_arrival', days: 2, time: 600 })).toBe(
+      "2 jours avant l'arrivée à 10:00",
+    );
+    expect(describeMoment({ kind: 'after_departure', days: 1, time: 600 })).toBe(
+      '1 jour après le départ à 10:00',
+    );
+    expect(describeMoment({ kind: 'manual', days: 0, time: 0 })).toBe('À la main');
+    expect(
+      momentFrom({ name: 'x', kind: 'before_arrival', days: 'x', time: 0, active: true }),
+    ).toBe('Nombre de jours : un nombre entier.');
+    expect(
+      momentFrom({ name: 'x', kind: 'after_departure', days: '3', time: 540, active: true }),
+    ).toEqual({ kind: 'after_departure', days: 3, time: 540 });
+  });
+});
+
+describe('F007 F016 templates page', () => {
   let harness: RouterTestingHarness;
   let http: HttpTestingController;
 
@@ -62,7 +95,7 @@ describe('F007 templates page', () => {
     harness = await RouterTestingHarness.create();
     http = TestBed.inject(HttpTestingController);
     await harness.navigateByUrl('/admin/modeles');
-    http.expectOne('/api/admin/templates').flush(TEMPLATES);
+    http.expectOne(URL).flush(TEMPLATES);
     await settle();
   });
 
@@ -87,7 +120,7 @@ describe('F007 templates page', () => {
 
     button('Valider').click();
     await settle();
-    const request = http.expectOne('/api/admin/templates/booking_confirmed/sms/fr');
+    const request = http.expectOne(`${URL}/booking_confirmed/sms/fr`);
     expect(request.request.body).toEqual({
       subject: '',
       body: 'Réservation confirmée {{ voyageur.prenom }}',
@@ -114,9 +147,9 @@ describe('F007 templates page', () => {
     expect(page().querySelector<HTMLInputElement>('[name="subject"]')!.value).toBe('Confirmed');
     button('Aperçu').click();
     await settle();
-    const request = http.expectOne('/api/admin/templates/preview');
+    const request = http.expectOne(`${URL}/preview`);
     expect(request.request.body).toEqual({
-      kind: 'booking_confirmed',
+      code: 'booking_confirmed',
       channel: 'email',
       lang: 'en',
       subject: 'Confirmed',
@@ -125,6 +158,79 @@ describe('F007 templates page', () => {
     request.flush({ subject: 'Confirmed', html: '<p>Hello</p>', text: 'Hello' });
     await settle();
     expect(page().querySelector('[data-testid="preview"] iframe')).not.toBeNull();
+  });
+
+  it('F016-S04 F016-S09 changes when a scheduled template is sent, or switches it off', async () => {
+    page().querySelector<HTMLButtonElement>('[data-template="practical_info"]')!.click();
+    await settle();
+    const days = page().querySelector<HTMLInputElement>('[name="days"]')!;
+    expect(days.value).toBe('2');
+    days.value = '3';
+    days.dispatchEvent(new Event('input'));
+    page().querySelector<HTMLInputElement>('[name="active"]')!.click();
+    await settle();
+    button('Valider les réglages').click();
+    await settle();
+    const request = http.expectOne(`${URL}/practical_info`);
+    expect(request.request.body).toEqual({
+      name: 'Infos pratiques',
+      moment: { kind: 'before_arrival', days: 3, time: 600 },
+      active: false,
+    });
+    request.flush(null, { status: 204, statusText: 'No Content' });
+    await settle();
+    http.expectOne(URL).flush(TEMPLATES);
+    await settle();
+  });
+
+  it('F016-S01 lists the versions and goes back to one', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const details = page().querySelector('details')!;
+    details.dispatchEvent(new Event('toggle'));
+    await settle();
+    http.expectOne(`${URL}/booking_confirmed/email/fr/versions`).flush([
+      {
+        id: 4,
+        subject: 'Avant',
+        body: '<p>Ancien texte</p>',
+        saved_at: '2027-03-01T10:00:00Z',
+        author: 'proprio@example.test',
+      },
+    ]);
+    await settle();
+    expect(page().querySelector('[data-testid="versions"]')!.textContent).toContain('Ancien texte');
+    button('Revenir à cette version').click();
+    await settle();
+    http
+      .expectOne(`${URL}/versions/4/restore`)
+      .flush(null, { status: 204, statusText: 'No Content' });
+    await settle();
+    http.expectOne(URL).flush(TEMPLATES);
+    await settle();
+    http.expectOne(`${URL}/booking_confirmed/email/fr/versions`).flush([]);
+    await settle();
+    confirm.mockRestore();
+  });
+
+  it('F016-S08 creates an owners template', async () => {
+    button('Nouveau modèle').click();
+    await settle();
+    const name = page().querySelector<HTMLInputElement>('[name="newName"]')!;
+    name.value = 'Code de la boîte à clés';
+    button('Créer le modèle').click();
+    await settle();
+    const request = http.expectOne(URL);
+    expect(request.request.method).toBe('POST');
+    expect(request.request.body).toEqual({
+      name: 'Code de la boîte à clés',
+      recipient: 'guest',
+      moment: { kind: 'before_arrival', days: 1, time: 600 },
+      active: true,
+    });
+    request.flush({ code: 'custom-abc' }, { status: 201, statusText: 'Created' });
+    await settle();
+    http.expectOne(URL).flush(TEMPLATES);
+    await settle();
   });
 });
 

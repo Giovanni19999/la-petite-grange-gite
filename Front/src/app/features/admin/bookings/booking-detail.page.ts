@@ -10,7 +10,26 @@ import { clockTime } from '../house-rules/house-rules.page';
 import { PaymentInfoApi } from '../house-rules/data-access/payment-info.api';
 import { ApiErrorBody } from '../pages/data-access/admin-pages.models';
 import { euros, parseEuros } from '../prices/data-access/price-math';
-import { BookingDetail, BookingsApi, Guest, STATUS_LABELS } from './data-access/bookings.api';
+import { RichTextEditor } from '../../../shared/rich-text/rich-text-editor';
+import { smsCount } from '../templates/data-access/sms-count';
+import { MessageTemplate, TemplatesApi } from '../templates/data-access/templates.api';
+import {
+  BookingDetail,
+  BookingsApi,
+  Guest,
+  ManualDraft,
+  STATUS_LABELS,
+} from './data-access/bookings.api';
+
+/** A manual message being prepared (F016). */
+interface ManualState {
+  code: string;
+  draft: ManualDraft;
+  email: { subject: string; body: string } | null;
+  sms: string | null;
+  withEmail: boolean;
+  withSms: boolean;
+}
 
 const GUEST_FIELDS: readonly { key: keyof Guest; label: string }[] = [
   { key: 'first_name', label: 'Prénom' },
@@ -36,7 +55,7 @@ const MESSAGE_STATUS: Record<string, string> = {
 @Component({
   selector: 'app-booking-detail-page',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [DatePipe, RouterLink, HlmButtonImports],
+  imports: [DatePipe, RouterLink, HlmButtonImports, RichTextEditor],
   template: `
     <section class="mx-auto flex max-w-4xl flex-col gap-6 px-4 py-8">
       <a routerLink="/admin/reservations" class="text-sm text-muted-foreground hover:underline">
@@ -276,6 +295,106 @@ const MESSAGE_STATUS: Record<string, string> = {
           </form>
         }
 
+        @if (b.status !== 'annulee' && manualTemplates().length > 0) {
+          <section class="flex flex-col gap-3 rounded-lg border p-4 text-sm" data-testid="manual">
+            <h2 class="font-semibold">Envoyer un message au voyageur</h2>
+            <div class="flex flex-wrap items-end gap-2">
+              <label class="flex flex-col gap-1">
+                Modèle
+                <select
+                  #manualCode
+                  class="h-9 rounded-md border border-input px-2"
+                  name="manualCode"
+                >
+                  @for (template of manualTemplates(); track template.code) {
+                    <option [value]="template.code">{{ template.name }}</option>
+                  }
+                </select>
+              </label>
+              <button
+                hlmBtn
+                variant="outline"
+                size="sm"
+                type="button"
+                (click)="prepare(b, manualCode.value)"
+              >
+                Préparer
+              </button>
+            </div>
+            @if (manual(); as m) {
+              <form
+                class="flex flex-col gap-3"
+                aria-label="Message à envoyer"
+                (submit)="$event.preventDefault(); sendManual(b, m)"
+              >
+                @if (m.draft.already_sent) {
+                  <p class="text-amber-900">
+                    « {{ m.draft.name }} » a déjà été envoyé pour cette réservation.
+                  </p>
+                }
+                @if (m.email) {
+                  <label class="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      name="withEmail"
+                      [checked]="m.withEmail"
+                      (change)="toggleManual('withEmail')"
+                    />
+                    E-mail à {{ b.guest.email }}
+                  </label>
+                  @if (m.withEmail) {
+                    <label class="flex flex-col gap-1">
+                      Objet
+                      <input
+                        #manualSubject
+                        class="h-9 rounded-md border border-input px-2"
+                        name="manualSubject"
+                        [value]="m.email.subject"
+                        (input)="patchManualEmail({ subject: manualSubject.value })"
+                      />
+                    </label>
+                    <app-rich-text-editor
+                      label="Texte de l'e-mail"
+                      [value]="m.email.body"
+                      (valueChange)="patchManualEmail({ body: $event })"
+                    />
+                  }
+                }
+                @if (m.sms !== null) {
+                  <label class="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      name="withSms"
+                      [checked]="m.withSms"
+                      (change)="toggleManual('withSms')"
+                    />
+                    SMS au {{ b.guest.phone }}
+                  </label>
+                  @if (m.withSms) {
+                    <textarea
+                      #manualSms
+                      class="min-h-24 rounded-md border border-input p-2"
+                      name="manualSms"
+                      aria-label="Texte du SMS"
+                      [value]="m.sms"
+                      (input)="patchManualSms(manualSms.value)"
+                    ></textarea>
+                    <span class="text-xs text-muted-foreground">
+                      {{ smsLength(m.sms).length }} caractères · {{ smsLength(m.sms).segments }} SMS
+                    </span>
+                  }
+                }
+                <div>
+                  <button hlmBtn type="submit" [disabled]="busy()">Envoyer</button>
+                </div>
+              </form>
+            }
+            @if (manualSent()) {
+              <p class="text-muted-foreground" role="status">Message mis en file d'envoi.</p>
+            }
+          </section>
+        }
+
         @if (b.status !== 'annulee') {
           <section class="flex flex-col gap-2 rounded-lg border border-destructive/40 p-4">
             <h2 class="font-semibold">Annuler la réservation</h2>
@@ -340,6 +459,7 @@ const MESSAGE_STATUS: Record<string, string> = {
 export class BookingDetailPage {
   private readonly api = inject(BookingsApi);
   private readonly paymentInfo = inject(PaymentInfoApi);
+  private readonly templatesApi = inject(TemplatesApi);
 
   /** Route parameter. */
   readonly id = input.required<string>();
@@ -353,6 +473,11 @@ export class BookingDetailPage {
   protected readonly errors = signal<string[]>([]);
   protected readonly guestDraft = signal<Guest | null>(null);
   protected readonly arrivalTime = signal(0);
+  /** Active templates sent by hand to the guest (F016). */
+  protected readonly manualTemplates = signal<MessageTemplate[]>([]);
+  protected readonly manual = signal<ManualState | null>(null);
+  protected readonly manualSent = signal(false);
+  protected readonly smsLength = smsCount;
   protected readonly money = euros;
   protected readonly short = formatShort;
   protected readonly clock = clockTime;
@@ -360,6 +485,7 @@ export class BookingDetailPage {
   constructor() {
     queueMicrotask(() => void this.load());
     void this.loadMethods();
+    void this.loadManualTemplates();
   }
 
   protected long(date: string): string {
@@ -418,6 +544,70 @@ export class BookingDetailPage {
     await this.act(() =>
       this.api.recordPayment(booking.id, { amount: cents, paid_on: paidOn, method, note }),
     );
+  }
+
+  protected async prepare(booking: BookingDetail, code: string): Promise<void> {
+    this.errors.set([]);
+    this.manualSent.set(false);
+    try {
+      const draft = await firstValueFrom(this.api.manualDraft(booking.id, code));
+      this.manual.set({
+        code,
+        draft,
+        email: draft.email ? { ...draft.email } : null,
+        sms: draft.sms,
+        withEmail: draft.email !== null,
+        withSms: draft.sms !== null,
+      });
+    } catch (error) {
+      this.errors.set(messages(error));
+    }
+  }
+
+  protected toggleManual(field: 'withEmail' | 'withSms'): void {
+    this.manual.update((state) => (state ? { ...state, [field]: !state[field] } : state));
+  }
+
+  protected patchManualEmail(changes: Partial<{ subject: string; body: string }>): void {
+    this.manual.update((state) =>
+      state?.email ? { ...state, email: { ...state.email, ...changes } } : state,
+    );
+  }
+
+  protected patchManualSms(text: string): void {
+    this.manual.update((state) => (state ? { ...state, sms: text } : state));
+  }
+
+  protected async sendManual(booking: BookingDetail, state: ManualState): Promise<void> {
+    const again = state.draft.already_sent;
+    if (again && !confirm(`« ${state.draft.name} » a déjà été envoyé. L'envoyer à nouveau ?`)) {
+      return;
+    }
+    const sent = await this.act(() =>
+      this.api.sendManual(booking.id, state.code, {
+        email: state.withEmail ? state.email : null,
+        sms: state.withSms ? state.sms : null,
+        again,
+      }),
+    );
+    if (sent) {
+      this.manual.set(null);
+      this.manualSent.set(true);
+    }
+  }
+
+  private async loadManualTemplates(): Promise<void> {
+    try {
+      const templates = await firstValueFrom(this.templatesApi.list());
+      this.manualTemplates.set(
+        templates.filter(
+          (template) =>
+            template.moment.kind === 'manual' && template.recipient === 'guest' && template.active,
+        ),
+      );
+    } catch {
+      this.manualTemplates.set([]);
+    }
   }
 
   protected async grantMoreTime(booking: BookingDetail, due: string): Promise<void> {
