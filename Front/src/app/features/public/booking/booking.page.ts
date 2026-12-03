@@ -131,6 +131,9 @@ const LABELS: Record<
               <li>{{ t.departureBefore(time(i.departure_before)) }}</li>
               <li>{{ t.capacity(i.capacity) }}</li>
               <li>{{ t.pets(i.pets_allowed) }}</li>
+              @if (i.cancellation_policy) {
+                <li data-testid="cancellation">{{ i.cancellation_policy }}</li>
+              }
             </ul>
             <h3 class="mt-3 font-semibold">{{ t.howToPay }}</h3>
             <p class="text-sm">{{ t.noOnlinePayment }}</p>
@@ -386,7 +389,7 @@ export class BookingPage {
       return;
     }
     try {
-      this.info.set(await firstValueFrom(this.api.info(this.lang())));
+      this.info.set(await firstValueFrom(this.api.info(this.lang(), arrival)));
       this.loadError.set(false);
     } catch {
       this.loadError.set(true);

@@ -20,6 +20,7 @@ const INFO: BookingInfo = {
   instructions: '<p>Virement au RIB joint</p>',
   document: true,
   terms: { slug: 'conditions', title: 'Conditions' },
+  cancellation_policy: "Annulation gratuite jusqu'au 10 juin 2027.",
 };
 
 const QUOTE: Quote = {
@@ -67,6 +68,7 @@ const TRACKED: TrackedBooking = {
     paid: 0,
   },
   instructions: '<p>Virement</p>',
+  cancellation_policy: "Annulation gratuite jusqu'au 10 juin 2027.",
 };
 
 describe('F007 booking and tracking pages', () => {
@@ -143,6 +145,8 @@ describe('F007 booking and tracking pages', () => {
     expect(rules).toContain('Arrivée à partir de 16:00');
     expect(rules).toContain('Virement au RIB joint');
     expect(rules).toContain('Le RIB est joint');
+    // F010-S08: the cancellation policy of the stay is shown before booking.
+    expect(rules).toContain("Annulation gratuite jusqu'au 10 juin 2027.");
 
     await fillGuest();
     page().querySelector<HTMLInputElement>('[name="terms"]')!.click();

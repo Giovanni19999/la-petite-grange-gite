@@ -27,6 +27,9 @@ const SEED: HouseRules = {
   terms_page: null,
   balance_reminder_days: 7,
   balance_reminder_interval: 3,
+  free_cancellation_days: 30,
+  early_refund_percent: 100,
+  late_refund_percent: 0,
 };
 
 const PAYMENT: PaymentInfo = {

@@ -79,6 +79,7 @@ import { BookingApi, TrackedBooking } from './data-access/booking.api';
             <li>{{ t.arrivalFrom(time(b.arrival_from)) }}</li>
             <li>{{ t.departureBefore(time(b.departure_before)) }}</li>
             <li>{{ t.pets(b.pets_allowed) }}</li>
+            <li data-testid="cancellation">{{ b.cancellation_policy }}</li>
           </ul>
           @if (b.status !== 'annulee' && b.amounts.paid < b.amounts.stay_total && b.instructions) {
             <h3 class="mt-3 font-semibold">{{ t.howToPay }}</h3>

@@ -71,6 +71,10 @@ const DETAIL: BookingDetail = {
   cancelled_at: null,
   cancel_reason: null,
   deposit_alert_sent_at: null,
+  cancelled_by: null,
+  refund_due: null,
+  refunded: 0,
+  cancellation_policy: "Annulation gratuite jusqu'au 11 juin 2027.",
   payments: [],
   events: [{ description: 'Réservation faite en ligne', author: null, at: '2027-03-01T10:00:00Z' }],
   messages: [],
@@ -116,6 +120,18 @@ describe('F007 bookings screens', () => {
       (candidate) => candidate.textContent?.trim() === text,
     )!;
 
+  /** Answers the detail, then the refund preview of a booking not cancelled (F010). */
+  async function detailLoaded(detail: BookingDetail): Promise<void> {
+    http.expectOne('/api/admin/bookings/1').flush(detail);
+    await settle();
+    if (detail.status !== 'annulee') {
+      http
+        .expectOne((request) => request.url === '/api/admin/bookings/1/cancellation')
+        .flush({ paid: 24_000, refund_due: 24_000, free_until: '2027-06-11', policy: 'x' });
+      await settle();
+    }
+  }
+
   async function openDetail(detail = DETAIL): Promise<void> {
     await harness.navigateByUrl('/admin/reservations/1');
     await settle();
@@ -137,8 +153,7 @@ describe('F007 bookings screens', () => {
         texts: [],
       },
     ]);
-    http.expectOne('/api/admin/bookings/1').flush(detail);
-    await settle();
+    await detailLoaded(detail);
   }
 
   it('F016-S06 sends "Bon séjour" by hand after editing it, again only after confirmation', async () => {
@@ -169,8 +184,7 @@ describe('F007 bookings screens', () => {
     expect(request.request.body).toEqual({ email: null, sms: 'Bienvenue Léa !', again: true });
     request.flush(null, { status: 204, statusText: 'No Content' });
     await settle();
-    http.expectOne('/api/admin/bookings/1').flush(DETAIL);
-    await settle();
+    await detailLoaded(DETAIL);
     expect(page().querySelector('[data-testid="manual"]')!.textContent).toContain(
       "Message mis en file d'envoi.",
     );
@@ -198,12 +212,11 @@ describe('F007 bookings screens', () => {
     expect(request.request.body).toMatchObject({ amount: 24_000, method: 'Chèque' });
     request.flush({ status: 'acompte_recu' });
     await settle();
-    http.expectOne('/api/admin/bookings/1').flush({
+    await detailLoaded({
       ...DETAIL,
       status: 'acompte_recu',
       amounts: { ...DETAIL.amounts, paid: 24_000 },
     });
-    await settle();
     expect(page().querySelector('[data-testid="status"]')!.textContent).toContain('Acompte reçu');
   });
 
@@ -218,11 +231,51 @@ describe('F007 bookings screens', () => {
     expect(request.request.body).toEqual({ balance_due: '2027-06-20' });
     request.flush(null, { status: 204, statusText: 'No Content' });
     await settle();
-    http.expectOne('/api/admin/bookings/1').flush({
+    await detailLoaded({
       ...DETAIL,
       amounts: { ...DETAIL.amounts, balance_due: '2027-06-20' },
     });
+  });
+
+  it('F010-S04 shows the refund due for the chosen side', async () => {
+    await openDetail();
+    expect(page().querySelector('[data-testid="refund-due"]')!.textContent).toContain('240');
+    page().querySelector<HTMLInputElement>('input[name="cancelBy"][value="owners"]')!.click();
     await settle();
+    const request = http.expectOne(
+      (candidate) => candidate.url === '/api/admin/bookings/1/cancellation',
+    );
+    expect(request.request.params.get('by')).toBe('owners');
+    request.flush({ paid: 24_000, refund_due: 24_000, free_until: '2027-06-11', policy: 'x' });
+    await settle();
+  });
+
+  it('F010-S06 records a refund on a cancelled booking', async () => {
+    await openDetail({
+      ...DETAIL,
+      status: 'annulee',
+      cancelled_by: 'guest',
+      refund_due: 24_000,
+      amounts: { ...DETAIL.amounts, paid: 24_000 },
+    });
+    expect(page().querySelector('[data-testid="refunds"]')!.textContent).toContain(
+      'reste à rembourser',
+    );
+    expect(page().querySelector<HTMLInputElement>('[name="refundAmount"]')!.value).toBe('240');
+    button('Noter le remboursement').click();
+    await settle();
+    const request = http.expectOne('/api/admin/bookings/1/refunds');
+    expect(request.request.body).toMatchObject({ amount: 24_000, method: 'Virement' });
+    request.flush({ refunded: 24_000 });
+    await settle();
+    await detailLoaded({
+      ...DETAIL,
+      status: 'annulee',
+      cancelled_by: 'guest',
+      refund_due: 24_000,
+      refunded: 24_000,
+      amounts: { ...DETAIL.amounts, paid: 24_000 },
+    });
   });
 
   it('F007-S11 cancels after confirmation, with a reason', async () => {
@@ -237,15 +290,18 @@ describe('F007 bookings screens', () => {
     await settle();
     expect(confirm).toHaveBeenCalled();
     const request = http.expectOne('/api/admin/bookings/1/cancel');
-    expect(request.request.body).toEqual({ reason: 'Fausse réservation' });
+    expect(request.request.body).toEqual({
+      reason: 'Fausse réservation',
+      by: 'guest',
+      notify_guest: true,
+    });
     request.flush(null, { status: 204, statusText: 'No Content' });
     await settle();
-    http.expectOne('/api/admin/bookings/1').flush({
+    await detailLoaded({
       ...DETAIL,
       status: 'annulee',
       cancel_reason: 'Fausse réservation',
     });
-    await settle();
     expect(page().querySelector('[data-testid="status"]')!.textContent).toContain('Annulée');
     confirm.mockRestore();
   });

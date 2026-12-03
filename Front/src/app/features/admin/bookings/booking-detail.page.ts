@@ -17,6 +17,7 @@ import {
   BookingDetail,
   BookingsApi,
   Guest,
+  CancellationPreview,
   ManualDraft,
   STATUS_LABELS,
 } from './data-access/bookings.api';
@@ -199,11 +200,13 @@ const MESSAGE_STATUS: Record<string, string> = {
         </section>
 
         <section class="flex flex-col gap-3 rounded-lg border p-4">
-          <h2 class="font-semibold">Paiements reçus</h2>
+          <h2 class="font-semibold">Paiements et remboursements</h2>
           <ul class="text-sm">
             @for (payment of b.payments; track $index) {
-              <li>
-                {{ short(payment.paid_on) }} · {{ money(payment.amount) }} · {{ payment.method }}
+              <li [attr.data-kind]="payment.kind">
+                {{ short(payment.paid_on) }} ·
+                {{ payment.kind === 'refund' ? 'Remboursement de ' : ''
+                }}{{ money(payment.amount) }} · {{ payment.method }}
                 @if (payment.note) {
                   · {{ payment.note }}
                 }
@@ -395,13 +398,130 @@ const MESSAGE_STATUS: Record<string, string> = {
           </section>
         }
 
+        @if (b.status === 'annulee') {
+          <section class="flex flex-col gap-3 rounded-lg border p-4 text-sm" data-testid="refunds">
+            <h2 class="font-semibold">Remboursement</h2>
+            <p>
+              Annulée {{ b.cancelled_by === 'owners' ? 'par vous' : 'à la demande du voyageur' }} ·
+              remboursement dû : {{ money(b.refund_due ?? 0) }} · déjà remboursé :
+              {{ money(b.refunded) }}
+              @if ((b.refund_due ?? 0) > b.refunded) {
+                ·
+                <strong>reste à rembourser : {{ money((b.refund_due ?? 0) - b.refunded) }}</strong>
+              }
+            </p>
+            @if (b.amounts.paid > b.refunded) {
+              <form
+                class="flex flex-wrap items-end gap-3"
+                aria-label="Noter un remboursement"
+                (submit)="
+                  $event.preventDefault();
+                  recordRefund(
+                    b,
+                    refundAmount.value,
+                    refundOn.value,
+                    refundMethod.value,
+                    refundNote.value
+                  )
+                "
+              >
+                <label class="flex flex-col gap-1">
+                  Montant remboursé (€)
+                  <input
+                    #refundAmount
+                    class="h-9 w-28 rounded-md border border-input px-2 text-right"
+                    name="refundAmount"
+                    inputmode="decimal"
+                    [value]="refundLeft(b)"
+                  />
+                </label>
+                <label class="flex flex-col gap-1">
+                  Le
+                  <input
+                    #refundOn
+                    class="h-9 rounded-md border border-input px-2"
+                    type="date"
+                    name="refundOn"
+                    [value]="today"
+                  />
+                </label>
+                <label class="flex flex-col gap-1">
+                  Par
+                  <select
+                    #refundMethod
+                    class="h-9 rounded-md border border-input px-2"
+                    name="refundMethod"
+                  >
+                    @for (choice of methods(); track choice) {
+                      <option [value]="choice">{{ choice }}</option>
+                    }
+                  </select>
+                </label>
+                <label class="flex flex-col gap-1">
+                  Note (facultatif)
+                  <input
+                    #refundNote
+                    class="h-9 rounded-md border border-input px-2"
+                    name="refundNote"
+                  />
+                </label>
+                <button hlmBtn type="submit" [disabled]="busy()">Noter le remboursement</button>
+              </form>
+              <p class="text-xs text-muted-foreground">
+                Vous pouvez rembourser plus que dû (geste commercial), jamais plus que ce qui a été
+                reçu.
+              </p>
+            }
+          </section>
+        }
+
         @if (b.status !== 'annulee') {
-          <section class="flex flex-col gap-2 rounded-lg border border-destructive/40 p-4">
+          <section
+            class="flex flex-col gap-2 rounded-lg border border-destructive/40 p-4"
+            data-testid="cancel"
+          >
             <h2 class="font-semibold">Annuler la réservation</h2>
             <p class="text-sm text-muted-foreground">
-              Les dates sont libérées tout de suite. Le remboursement éventuel se fait hors du site.
-              Le voyageur n'est pas prévenu automatiquement.
+              Les dates sont libérées tout de suite. Le remboursement se fait hors du site, puis se
+              note ici. {{ b.cancellation_policy }}
             </p>
+            <div class="flex flex-wrap gap-4 text-sm" role="radiogroup" aria-label="Qui annule">
+              <label class="flex items-center gap-2">
+                <input
+                  type="radio"
+                  name="cancelBy"
+                  value="guest"
+                  [checked]="cancelBy() === 'guest'"
+                  (change)="chooseCancelBy(b, 'guest')"
+                />
+                À la demande du voyageur
+              </label>
+              <label class="flex items-center gap-2">
+                <input
+                  type="radio"
+                  name="cancelBy"
+                  value="owners"
+                  [checked]="cancelBy() === 'owners'"
+                  (change)="chooseCancelBy(b, 'owners')"
+                />
+                Par nous (tout est remboursé)
+              </label>
+            </div>
+            @if (cancellation(); as c) {
+              <p class="text-sm" data-testid="refund-due">
+                Remboursement dû si vous annulez maintenant :
+                <strong>{{ money(c.refund_due) }}</strong> (sur {{ money(c.paid) }} reçus).
+              </p>
+            }
+            <label class="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                name="notifyGuest"
+                [checked]="notifyGuest()"
+                (change)="notifyGuest.set(!notifyGuest())"
+              />
+              Prévenir le voyageur (e-mail et SMS « Annulation »)
+            </label>
             <label class="flex flex-col gap-1 text-sm">
               Motif
               <input
@@ -477,6 +597,10 @@ export class BookingDetailPage {
   protected readonly manualTemplates = signal<MessageTemplate[]>([]);
   protected readonly manual = signal<ManualState | null>(null);
   protected readonly manualSent = signal(false);
+  /** Cancellation being prepared (F010). */
+  protected readonly cancelBy = signal<'guest' | 'owners'>('guest');
+  protected readonly notifyGuest = signal(true);
+  protected readonly cancellation = signal<CancellationPreview | null>(null);
   protected readonly smsLength = smsCount;
   protected readonly money = euros;
   protected readonly short = formatShort;
@@ -626,7 +750,45 @@ export class BookingDetailPage {
     if (!confirm(`Annuler la réservation ${booking.reference} et libérer ses dates ?`)) {
       return;
     }
-    await this.act(() => this.api.cancel(booking.id, reason));
+    await this.act(() => this.api.cancel(booking.id, reason, this.cancelBy(), this.notifyGuest()));
+  }
+
+  protected async chooseCancelBy(booking: BookingDetail, by: 'guest' | 'owners'): Promise<void> {
+    this.cancelBy.set(by);
+    await this.loadCancellation(booking.id);
+  }
+
+  /** What is still to refund, as typed in the field. */
+  protected refundLeft(booking: BookingDetail): string {
+    const left = Math.max((booking.refund_due ?? 0) - booking.refunded, 0);
+    return euros(left).replace(' €', '');
+  }
+
+  protected async recordRefund(
+    booking: BookingDetail,
+    amount: string,
+    paidOn: string,
+    method: string,
+    note: string,
+  ): Promise<void> {
+    const cents = parseEuros(amount);
+    if (cents === null || cents <= 0) {
+      this.errors.set(['Montant : un montant en euros, par exemple 260 ou 260,50.']);
+      return;
+    }
+    await this.act(() =>
+      this.api.recordRefund(booking.id, { amount: cents, paid_on: paidOn, method, note }),
+    );
+  }
+
+  private async loadCancellation(id: number): Promise<void> {
+    try {
+      this.cancellation.set(
+        await firstValueFrom(this.api.cancellationPreview(id, this.cancelBy())),
+      );
+    } catch {
+      this.cancellation.set(null);
+    }
   }
 
   /** Runs a change, then reloads; false if it was refused. */
@@ -647,8 +809,12 @@ export class BookingDetailPage {
 
   private async load(): Promise<void> {
     try {
-      this.booking.set(await firstValueFrom(this.api.detail(Number(this.id()))));
+      const booking = await firstValueFrom(this.api.detail(Number(this.id())));
+      this.booking.set(booking);
       this.loadError.set(false);
+      if (booking.status !== 'annulee') {
+        await this.loadCancellation(booking.id);
+      }
     } catch {
       this.loadError.set(true);
     }

@@ -30,6 +30,11 @@ export interface HouseRules {
   balance_reminder_days: number;
   /** Then a reminder every this many days. */
   balance_reminder_interval: number;
+  /** Free cancellation until this many days before the arrival (F010). */
+  free_cancellation_days: number;
+  /** Share of what was paid refunded when the guest cancels until then, and after. */
+  early_refund_percent: number;
+  late_refund_percent: number;
 }
 
 export interface RuleChangeEntry {
