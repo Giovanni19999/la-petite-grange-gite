@@ -31,7 +31,7 @@ use crate::domain::house_rules::{HouseRules, clock_time};
 use crate::domain::messaging::{Attachment, Channel, Content, MessagingSettings, OutgoingMessage};
 use crate::domain::page::{Lang, Localized, sanitize_rich_text};
 use crate::domain::quote::StayRequest;
-use crate::domain::templates::{MessageValues, TemplateKind, html_to_text};
+use crate::domain::templates::{MessageValues, Recipient, TemplateKind, html_to_text};
 
 /// Largest bank details document.
 pub const MAX_DOCUMENT_BYTES: usize = 5 * 1024 * 1024;
@@ -204,6 +204,24 @@ pub trait BookingRepository: Send + Sync {
         event: &'a NewEvent,
         messages: &'a [OutgoingMessage],
     ) -> BoxFuture<'a, anyhow::Result<()>>;
+    /// Bookings not cancelled whose stay ends on or after `from` and starts on or before `to`
+    /// (F016).
+    fn active_stays(
+        &self,
+        cottage: CottageId,
+        from: Date,
+        to: Date,
+    ) -> BoxFuture<'_, anyhow::Result<Vec<Booking>>>;
+    /// Queues messages of a booking; when at least one is new, records `event`. True if one
+    /// was new.
+    fn queue_messages<'a>(
+        &'a self,
+        id: u64,
+        event: &'a NewEvent,
+        messages: &'a [OutgoingMessage],
+    ) -> BoxFuture<'a, anyhow::Result<bool>>;
+    /// Whether a message of the booking has a key starting with `prefix`.
+    fn has_message<'a>(&'a self, id: u64, prefix: &'a str) -> BoxFuture<'a, anyhow::Result<bool>>;
     /// Confirmed bookings whose deposit is not covered and whose alert was not sent.
     fn deposit_alert_candidates(
         &self,
@@ -435,6 +453,9 @@ pub enum BookingError {
     NotFound,
     #[error("la réservation vient d'être modifiée : rechargez la page")]
     Changed,
+    /// The manual message was already sent for this booking (F016).
+    #[error("ce message a déjà été envoyé pour cette réservation")]
+    AlreadySent,
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
 }
@@ -448,9 +469,9 @@ impl From<BookingRuleError> for BookingError {
 /// Direct booking use cases.
 #[derive(Clone)]
 pub struct BookingService {
-    ports: BookingPorts,
-    services: BookingServices,
-    settings: BookingSettings,
+    pub(crate) ports: BookingPorts,
+    pub(crate) services: BookingServices,
+    pub(crate) settings: BookingSettings,
 }
 
 impl fmt::Debug for BookingService {
@@ -501,7 +522,7 @@ impl BookingService {
         }
     }
 
-    fn admin_link(&self, booking: &Booking) -> String {
+    pub(crate) fn admin_link(&self, booking: &Booking) -> String {
         format!("{}/admin/reservations/{}", self.site(), booking.id)
     }
 
@@ -735,12 +756,33 @@ impl BookingService {
         settings: &MessagingSettings,
         layout: &Layout,
     ) -> anyhow::Result<Vec<OutgoingMessage>> {
-        let guest = kind.recipient() == crate::domain::templates::Recipient::Guest;
+        self.compose_template(
+            booking,
+            kind.as_str(),
+            kind.recipient(),
+            templates,
+            settings,
+            layout,
+        )
+    }
+
+    /// Messages of any template for a booking (F016), keyed by booking, template, channel and
+    /// recipient.
+    pub(crate) fn compose_template(
+        &self,
+        booking: &Booking,
+        code: &str,
+        recipient: Recipient,
+        templates: &[StoredTemplate],
+        settings: &MessagingSettings,
+        layout: &Layout,
+    ) -> anyhow::Result<Vec<OutgoingMessage>> {
+        let guest = recipient == Recipient::Guest;
         let lang = if guest { booking.lang } else { Lang::Fr };
         let values = self.values(booking, lang);
         let mut messages = Vec::new();
         for channel in [Channel::Email, Channel::Sms] {
-            let Some(template) = pick(templates, kind, channel, lang) else {
+            let Some(template) = pick(templates, code, channel, lang) else {
                 continue;
             };
             let recipients: Vec<String> = match (guest, channel) {
@@ -753,9 +795,8 @@ impl BookingService {
             for recipient in recipients {
                 messages.push(OutgoingMessage {
                     key: format!(
-                        "booking:{}:{}:{}:{recipient}",
+                        "booking:{}:{code}:{}:{recipient}",
                         booking.id,
-                        kind.as_str(),
                         channel.as_str()
                     ),
                     recipient,
@@ -953,7 +994,7 @@ impl BookingService {
         })
     }
 
-    async fn find(&self, id: u64) -> Result<Booking, BookingError> {
+    pub(crate) async fn find(&self, id: u64) -> Result<Booking, BookingError> {
         self.ports
             .bookings
             .find(id)

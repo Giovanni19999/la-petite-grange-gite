@@ -6,6 +6,7 @@ use std::fmt::Write as _;
 
 use minijinja::value::{Serde, Value};
 use minijinja::{AutoEscape, Environment, UndefinedBehavior};
+use time::Date;
 
 use crate::domain::messaging::Channel;
 use crate::domain::page::Lang;
@@ -22,6 +23,180 @@ pub const MAX_SMS: usize = 1_000;
 pub enum Recipient {
     Guest,
     Owners,
+}
+
+impl Recipient {
+    /// Stored name.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Guest => "guest",
+            Self::Owners => "owners",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "guest" => Some(Self::Guest),
+            "owners" => Some(Self::Owners),
+            _ => None,
+        }
+    }
+
+    /// Languages the texts are written in: the owners always read French.
+    #[must_use]
+    pub fn languages(self) -> &'static [Lang] {
+        match self {
+            Self::Guest => &Lang::ALL,
+            Self::Owners => &[Lang::Fr],
+        }
+    }
+
+    /// Variables the texts may use, in the order of the buttons; the owners also see the
+    /// guest's contact details.
+    #[must_use]
+    pub fn variables(self) -> Vec<Variable> {
+        let mut variables = COMMON.to_vec();
+        if self == Self::Owners {
+            variables.extend(OWNERS_ONLY);
+        }
+        variables
+    }
+}
+
+/// Most days of a moment before an arrival or after a departure.
+pub const MAX_OFFSET_DAYS: u16 = 60;
+/// An "after departure" message is sent only this many days after its moment (ADR-0023).
+pub const AFTER_DEPARTURE_WINDOW_DAYS: i64 = 2;
+/// Longest template name.
+pub const MAX_NAME: usize = 80;
+/// Minutes in a day.
+const DAY_MINUTES: u16 = 24 * 60;
+
+/// When the messages of a template are sent (F016, ADR-0023). Times are minutes after
+/// midnight, Europe/Paris.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Moment {
+    /// On an event of the site (booking made, deposit or balance late…).
+    Event,
+    BeforeArrival {
+        days: u16,
+        minutes: u16,
+    },
+    AfterDeparture {
+        days: u16,
+        minutes: u16,
+    },
+    /// Only when an owner sends it from a booking.
+    Manual,
+}
+
+impl Moment {
+    /// Stored name of the kind of moment.
+    #[must_use]
+    pub fn kind(self) -> &'static str {
+        match self {
+            Self::Event => "event",
+            Self::BeforeArrival { .. } => "before_arrival",
+            Self::AfterDeparture { .. } => "after_departure",
+            Self::Manual => "manual",
+        }
+    }
+
+    /// The moment from its stored parts.
+    #[must_use]
+    pub fn from_parts(kind: &str, days: u16, minutes: u16) -> Option<Self> {
+        match kind {
+            "event" => Some(Self::Event),
+            "before_arrival" => Some(Self::BeforeArrival { days, minutes }),
+            "after_departure" => Some(Self::AfterDeparture { days, minutes }),
+            "manual" => Some(Self::Manual),
+            _ => None,
+        }
+    }
+
+    /// Days and minutes, 0 for the moments without them.
+    #[must_use]
+    pub fn parts(self) -> (u16, u16) {
+        match self {
+            Self::BeforeArrival { days, minutes } | Self::AfterDeparture { days, minutes } => {
+                (days, minutes)
+            }
+            Self::Event | Self::Manual => (0, 0),
+        }
+    }
+
+    /// Whether a stay's message is due `now` (Paris date and minutes after midnight): a
+    /// "before arrival" message from its moment until the arrival day, an "after departure"
+    /// one within [`AFTER_DEPARTURE_WINDOW_DAYS`] after its moment.
+    #[must_use]
+    pub fn due(self, arrival: Date, departure: Date, today: Date, minutes_now: u16) -> bool {
+        let reached = |date: Date, minutes: u16| (today, minutes_now) >= (date, minutes);
+        match self {
+            Self::BeforeArrival { days, minutes } => {
+                reached(arrival - time::Duration::days(i64::from(days)), minutes)
+                    && today <= arrival
+            }
+            Self::AfterDeparture { days, minutes } => {
+                let moment = departure + time::Duration::days(i64::from(days));
+                reached(moment, minutes)
+                    && !reached(
+                        moment + time::Duration::days(AFTER_DEPARTURE_WINDOW_DAYS),
+                        minutes,
+                    )
+            }
+            Self::Event | Self::Manual => false,
+        }
+    }
+}
+
+/// A template: its settings, apart from its texts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TemplateDefinition {
+    /// Stored code: the name of a [`TemplateKind`] or of a seeded template, or `custom-…`.
+    pub code: String,
+    pub name: String,
+    pub recipient: Recipient,
+    pub moment: Moment,
+    pub active: bool,
+    /// A template of the site (cannot be deleted; its moment kind cannot change).
+    pub system: bool,
+}
+
+/// Checks the settings of a template made or changed by the owners.
+///
+/// # Errors
+///
+/// Every problem found.
+pub fn check_definition(
+    name: &str,
+    recipient: Recipient,
+    moment: Moment,
+) -> Result<(), Vec<TemplateError>> {
+    let mut errors = Vec::new();
+    let length = name.trim().chars().count();
+    if length == 0 || length > MAX_NAME {
+        errors.push(TemplateError::Name);
+    }
+    let (days, minutes) = moment.parts();
+    if days > MAX_OFFSET_DAYS {
+        errors.push(TemplateError::OffsetDays);
+    }
+    if minutes >= DAY_MINUTES {
+        errors.push(TemplateError::Time);
+    }
+    if moment == Moment::Event {
+        errors.push(TemplateError::EventMoment);
+    }
+    if moment == Moment::Manual && recipient != Recipient::Guest {
+        errors.push(TemplateError::ManualForGuests);
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors)
+    }
 }
 
 /// The automatic messages the owners can edit (F007).
@@ -107,43 +282,12 @@ impl TemplateKind {
         Self::ALL.into_iter().find(|kind| kind.as_str() == value)
     }
 
-    /// Name shown to the owners.
-    #[must_use]
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::BookingConfirmed => "Réservation confirmée",
-            Self::NewBooking => "Nouvelle réservation",
-            Self::DepositLate => "Acompte non reçu",
-            Self::BalanceReminder => "Rappel de solde",
-            Self::BalanceLate => "Solde non reçu",
-        }
-    }
-
     #[must_use]
     pub fn recipient(self) -> Recipient {
         match self {
             Self::BookingConfirmed | Self::BalanceReminder => Recipient::Guest,
             Self::NewBooking | Self::DepositLate | Self::BalanceLate => Recipient::Owners,
         }
-    }
-
-    /// Languages the template is written in: the owners always read French.
-    #[must_use]
-    pub fn languages(self) -> &'static [Lang] {
-        match self.recipient() {
-            Recipient::Guest => &Lang::ALL,
-            Recipient::Owners => &[Lang::Fr],
-        }
-    }
-
-    /// Variables the template may use, in the order of the buttons.
-    #[must_use]
-    pub fn variables(self) -> Vec<Variable> {
-        let mut variables = COMMON.to_vec();
-        if self.recipient() == Recipient::Owners {
-            variables.extend(OWNERS_ONLY);
-        }
-        variables
     }
 }
 
@@ -160,6 +304,16 @@ pub enum TemplateError {
     BodyTooLong(usize),
     #[error("l'objet de l'e-mail est obligatoire quand le texte est rempli")]
     SubjectMissing,
+    #[error("nom du modèle : de 1 à {MAX_NAME} caractères")]
+    Name,
+    #[error("moment : de 0 à {MAX_OFFSET_DAYS} jours")]
+    OffsetDays,
+    #[error("heure d'envoi invalide")]
+    Time,
+    #[error("choisissez quand le message part : avant l'arrivée, après le départ ou à la main")]
+    EventMoment,
+    #[error("un message envoyé à la main est pour le voyageur")]
+    ManualForGuests,
 }
 
 /// The variables written in `source`, or the first construct that is not a plain variable.
@@ -206,13 +360,13 @@ fn excerpt(text: &str) -> String {
 ///
 /// Every problem found.
 pub fn check(
-    kind: TemplateKind,
+    recipient: Recipient,
     channel: Channel,
     subject: &str,
     body: &str,
 ) -> Result<(), Vec<TemplateError>> {
     let mut errors = Vec::new();
-    let allowed = kind.variables();
+    let allowed = recipient.variables();
     let limit = match channel {
         Channel::Email => MAX_BODY,
         Channel::Sms => MAX_SMS,
@@ -437,6 +591,8 @@ pub fn email_layout(cottage: &str, body_html: &str, site_url: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use time::macros::date;
+
     use super::*;
 
     fn values() -> MessageValues {
@@ -456,7 +612,7 @@ mod tests {
     #[test]
     fn f007_s12_unknown_variable_is_refused_by_name() {
         let errors = check(
-            TemplateKind::BookingConfirmed,
+            Recipient::Guest,
             Channel::Email,
             "Réservation {{ sejour.reference }}",
             "<p>Bonjour {{ voyageur.prenon }}, {{voyageur.prenom}}</p>",
@@ -471,7 +627,7 @@ mod tests {
     #[test]
     fn owners_variables_are_refused_in_guest_templates() {
         let errors = check(
-            TemplateKind::BookingConfirmed,
+            Recipient::Guest,
             Channel::Sms,
             "",
             "{{ voyageur.telephone }}",
@@ -485,7 +641,7 @@ mod tests {
         );
         assert!(
             check(
-                TemplateKind::NewBooking,
+                Recipient::Owners,
                 Channel::Sms,
                 "",
                 "{{ voyageur.telephone }}"
@@ -504,7 +660,7 @@ mod tests {
             "{# comment #}",
             "{{ voyageur.prenom",
         ] {
-            let errors = check(TemplateKind::NewBooking, Channel::Sms, "", body).unwrap_err();
+            let errors = check(Recipient::Owners, Channel::Sms, "", body).unwrap_err();
             assert!(
                 matches!(errors[0], TemplateError::Syntax(_)),
                 "{body}: {errors:?}"
@@ -514,9 +670,9 @@ mod tests {
 
     #[test]
     fn an_email_with_a_body_needs_a_subject() {
-        let errors = check(TemplateKind::NewBooking, Channel::Email, " ", "<p>x</p>").unwrap_err();
+        let errors = check(Recipient::Owners, Channel::Email, " ", "<p>x</p>").unwrap_err();
         assert_eq!(errors, vec![TemplateError::SubjectMissing]);
-        assert!(check(TemplateKind::NewBooking, Channel::Email, "", "").is_ok());
+        assert!(check(Recipient::Owners, Channel::Email, "", "").is_ok());
     }
 
     #[test]
@@ -558,10 +714,64 @@ mod tests {
     }
 
     #[test]
+    fn f016_s04_s05_moments() {
+        let arrival = date!(2027 - 07 - 10);
+        let departure = date!(2027 - 07 - 14);
+        let practical = Moment::BeforeArrival {
+            days: 2,
+            minutes: 600,
+        };
+        assert!(!practical.due(arrival, departure, date!(2027 - 07 - 08), 599));
+        assert!(practical.due(arrival, departure, date!(2027 - 07 - 08), 600));
+        // Booked the day before: at once.
+        assert!(practical.due(arrival, departure, date!(2027 - 07 - 09), 0));
+        assert!(practical.due(arrival, departure, date!(2027 - 07 - 10), 900));
+        assert!(!practical.due(arrival, departure, date!(2027 - 07 - 11), 0));
+        let review = Moment::AfterDeparture {
+            days: 1,
+            minutes: 600,
+        };
+        assert!(!review.due(arrival, departure, date!(2027 - 07 - 15), 599));
+        assert!(review.due(arrival, departure, date!(2027 - 07 - 15), 600));
+        assert!(review.due(arrival, departure, date!(2027 - 07 - 17), 599));
+        assert!(!review.due(arrival, departure, date!(2027 - 07 - 17), 600));
+        assert!(!Moment::Manual.due(arrival, departure, date!(2027 - 07 - 15), 600));
+        assert_eq!(Moment::from_parts("after_departure", 1, 600), Some(review));
+    }
+
+    #[test]
+    fn f016_s08_owners_templates_are_checked() {
+        let moment = Moment::BeforeArrival {
+            days: 1,
+            minutes: 1080,
+        };
+        assert!(check_definition("Code de la boîte à clés", Recipient::Guest, moment).is_ok());
+        assert_eq!(
+            check_definition(" ", Recipient::Owners, Moment::Manual).unwrap_err(),
+            vec![TemplateError::Name, TemplateError::ManualForGuests]
+        );
+        assert_eq!(
+            check_definition(
+                "x",
+                Recipient::Guest,
+                Moment::AfterDeparture {
+                    days: 90,
+                    minutes: 1440
+                }
+            )
+            .unwrap_err(),
+            vec![TemplateError::OffsetDays, TemplateError::Time]
+        );
+    }
+
+    #[test]
     fn kinds_have_stable_names() {
         for kind in TemplateKind::ALL {
             assert_eq!(TemplateKind::parse(kind.as_str()), Some(kind));
         }
-        assert_eq!(TemplateKind::DepositLate.languages(), &[Lang::Fr]);
+        assert_eq!(
+            TemplateKind::DepositLate.recipient().languages(),
+            &[Lang::Fr]
+        );
     }
 }

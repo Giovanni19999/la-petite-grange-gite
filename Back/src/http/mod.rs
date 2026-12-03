@@ -16,6 +16,7 @@ pub mod pages;
 pub mod pricing;
 pub mod quote;
 pub mod server;
+pub mod templates;
 
 use axum::Router;
 use axum::routing::get;
@@ -40,7 +41,7 @@ pub fn router(state: AppState) -> Router {
         .nest("/api/admin/messaging", messaging::admin_routes())
         .nest("/api/admin/bookings", bookings::admin_routes())
         .nest("/api/admin/payment-info", bookings::payment_routes())
-        .nest("/api/admin/templates", bookings::template_routes())
+        .nest("/api/admin/templates", templates::admin_routes())
         .nest("/api/admin/ical", ical::admin_routes())
         .merge(ical::public_routes())
         .merge(bookings::public_routes())

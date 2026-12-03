@@ -2,6 +2,7 @@
 
 pub mod admin_accounts;
 pub mod auth;
+pub mod booking_messages;
 pub mod bookings;
 pub mod calendar;
 pub mod health;

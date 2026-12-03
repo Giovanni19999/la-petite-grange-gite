@@ -31,7 +31,7 @@ use crate::domain::auth::SessionPolicy;
 use crate::infrastructure::auth::{
     Argon2Hasher, MariaDbSessions, MariaDbUsers, OsRandom, SystemClock,
 };
-use crate::infrastructure::bookings::{MariaDbBookings, MariaDbTemplates};
+use crate::infrastructure::bookings::MariaDbBookings;
 use crate::infrastructure::calendar::{MariaDbBlockedPeriods, MariaDbCottages};
 use crate::infrastructure::documents::FsDocuments;
 use crate::infrastructure::house_rules::MariaDbHouseRules;
@@ -46,6 +46,7 @@ use crate::infrastructure::pages::MariaDbPages;
 use crate::infrastructure::pricing::MariaDbPricing;
 use crate::infrastructure::sms::{BrevoSms, NoSms};
 use crate::infrastructure::smtp::SmtpMailer;
+use crate::infrastructure::templates::MariaDbTemplates;
 
 /// Providers of the email and SMS sending (F025, ADR-0019).
 #[derive(Clone)]
@@ -267,6 +268,11 @@ pub fn spawn_message_worker(
                 if let Err(error) = ical.sync_due().await {
                     tracing::error!(%error, "iCal reading round failed");
                 }
+                match bookings.send_scheduled().await {
+                    Ok(0) => {}
+                    Ok(count) => tracing::info!(count, "scheduled messages queued"),
+                    Err(error) => tracing::error!(%error, "cannot queue the scheduled messages"),
+                }
             }
             if last_check.is_none_or(|at| at.elapsed() >= DEPOSIT_CHECK) {
                 last_check = Some(tokio::time::Instant::now());
@@ -286,6 +292,26 @@ pub fn spawn_message_worker(
             }
         }
     })
+}
+
+/// Builds the iCal synchronisation (F014) backed by `MariaDB` and HTTP.
+///
+/// # Errors
+///
+/// The HTTP client cannot be built.
+pub fn ical_service(
+    pool: &MySqlPool,
+    messaging: Arc<MessagingService>,
+    site_url: &str,
+) -> anyhow::Result<Arc<IcalService>> {
+    Ok(Arc::new(IcalService::new(
+        Arc::new(MariaDbIcal::new(pool.clone())),
+        Arc::new(HttpFeeds::new()?),
+        Arc::new(MariaDbCottages::new(pool.clone())),
+        messaging,
+        Arc::new(SystemClock),
+        site_url,
+    )))
 }
 
 /// Technical settings the application state is built from.
@@ -363,17 +389,11 @@ pub fn app_state(
         documents.clone(),
         Arc::new(SystemClock),
     ));
-    let templates = Arc::new(TemplatesService::new(Arc::new(MariaDbTemplates::new(
-        pool.clone(),
-    ))));
-    let ical = Arc::new(IcalService::new(
-        Arc::new(MariaDbIcal::new(pool.clone())),
-        Arc::new(HttpFeeds::new()?),
-        Arc::new(MariaDbCottages::new(pool.clone())),
-        messaging.clone(),
+    let templates = Arc::new(TemplatesService::new(
+        Arc::new(MariaDbTemplates::new(pool.clone())),
         Arc::new(SystemClock),
-        &settings.bookings.site_url,
     ));
+    let ical = ical_service(pool, messaging.clone(), &settings.bookings.site_url)?;
     let bookings_db = Arc::new(MariaDbBookings::new(pool.clone()));
     let payments: Arc<dyn PaymentGateway> = match settings.bookings.payment_provider {
         PaymentProvider::None => Arc::new(NoPayment),

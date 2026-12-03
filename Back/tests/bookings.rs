@@ -494,20 +494,17 @@ async fn f007_s12_templates_are_edited_with_known_variables_only() {
     assert_eq!(response.status(), StatusCode::NO_CONTENT);
     let templates = json_body(app.get("/api/admin/templates", Some(&cookie)).await).await;
     let confirmed = &templates[0];
-    assert_eq!(confirmed["kind"], "booking_confirmed");
-    assert_eq!(confirmed["channels"][0]["texts"][0]["changed"], true);
-    assert!(
-        !confirmed["channels"][0]["texts"][0]["body"]
-            .to_string()
-            .contains("script")
-    );
+    assert_eq!(confirmed["code"], "booking_confirmed");
+    let text = french_email(confirmed);
+    assert_eq!(text["changed"], true);
+    assert!(!text["body"].to_string().contains("script"));
 
     let preview = app
         .send_json(
             "POST",
             "/api/admin/templates/preview",
             Some(&cookie),
-            &json!({ "kind": "booking_confirmed", "channel": "email", "lang": "fr",
+            &json!({ "code": "booking_confirmed", "channel": "email", "lang": "fr",
                      "subject": "Merci {{ voyageur.prenom }}", "body": "<p>{{ sejour.reference }}</p>" }),
         )
         .await;
@@ -531,7 +528,18 @@ async fn f007_s12_templates_are_edited_with_known_variables_only() {
         .await;
     assert_eq!(response.status(), StatusCode::NO_CONTENT);
     let templates = json_body(app.get("/api/admin/templates", Some(&cookie)).await).await;
-    assert_eq!(templates[0]["channels"][0]["texts"][0]["changed"], false);
+    assert_eq!(french_email(&templates[0])["changed"], false);
+}
+
+/// The French email text of a template of the list.
+fn french_email(template: &Value) -> Value {
+    template["texts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|text| text["channel"] == "email" && text["lang"] == "fr")
+        .unwrap()
+        .clone()
 }
 
 #[tokio::test]

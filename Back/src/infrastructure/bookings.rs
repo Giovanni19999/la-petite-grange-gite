@@ -14,12 +14,9 @@ use crate::application::bookings::{
 use crate::application::calendar::{CottageId, Stay, StayCalendar};
 use crate::application::health::BoxFuture;
 use crate::application::messaging::QueuedMessage;
-use crate::application::templates::{StoredTemplate, TemplateRepository};
 use crate::domain::booking::{BookingStatus, Guest, PaymentMode, reference};
 use crate::domain::calendar::DateRange;
-use crate::domain::messaging::Channel;
 use crate::domain::page::{Lang, Localized};
-use crate::domain::templates::TemplateKind;
 use crate::infrastructure::messaging::{booking_messages, insert_message};
 
 fn to_db(value: OffsetDateTime) -> PrimitiveDateTime {
@@ -595,6 +592,72 @@ impl BookingRepository for MariaDbBookings {
         })
     }
 
+    fn active_stays(
+        &self,
+        cottage: CottageId,
+        from: Date,
+        to: Date,
+    ) -> BoxFuture<'_, anyhow::Result<Vec<Booking>>> {
+        Box::pin(async move {
+            let rows: Vec<BookingRow> = sqlx::query_as(
+                "SELECT id, reference, token, status, payment_mode, lang, arrival, departure, \
+                 adults, children, first_name, last_name, email, phone, street, postcode, town, \
+                 country, arrival_time, message, conditions, paid_total, created_at, \
+                 cancelled_at, cancel_reason, deposit_alert_sent_at, balance_due, \
+                 balance_reminded_on, balance_late_alert_sent_at FROM bookings \
+                 WHERE cottage_id = ? AND status IN ('confirmee', 'acompte_recu', 'soldee') \
+                 AND departure >= ? AND arrival <= ? ORDER BY arrival",
+            )
+            .bind(cottage.0)
+            .bind(from)
+            .bind(to)
+            .fetch_all(&self.pool)
+            .await
+            .context("cannot read the stays around today")?;
+            bookings(rows)
+        })
+    }
+
+    fn queue_messages<'a>(
+        &'a self,
+        id: u64,
+        event: &'a NewEvent,
+        messages: &'a [crate::domain::messaging::OutgoingMessage],
+    ) -> BoxFuture<'a, anyhow::Result<bool>> {
+        Box::pin(async move {
+            let mut tx = self
+                .pool
+                .begin()
+                .await
+                .context("cannot start a transaction")?;
+            let mut new = false;
+            for message in messages {
+                new |= insert_message(&mut *tx, message, event.at, Some(id)).await?;
+            }
+            if new {
+                insert_event(&mut *tx, id, event).await?;
+            }
+            tx.commit().await.context("cannot commit the messages")?;
+            Ok(new)
+        })
+    }
+
+    fn has_message<'a>(&'a self, id: u64, prefix: &'a str) -> BoxFuture<'a, anyhow::Result<bool>> {
+        Box::pin(async move {
+            let count: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM outgoing_messages WHERE booking_id = ? \
+                 AND LEFT(message_key, CHAR_LENGTH(?)) = ?",
+            )
+            .bind(id)
+            .bind(prefix)
+            .bind(prefix)
+            .fetch_one(&self.pool)
+            .await
+            .context("cannot read the messages of the booking")?;
+            Ok(count > 0)
+        })
+    }
+
     fn balance_candidates(
         &self,
         cottage: CottageId,
@@ -943,127 +1006,6 @@ impl TermsPages for MariaDbBookings {
                     version: row.version.unwrap_or(1),
                 })
             }))
-        })
-    }
-}
-
-/// Message templates in `MariaDB` (ADR-0021).
-#[derive(Debug, Clone)]
-pub struct MariaDbTemplates {
-    pool: MySqlPool,
-}
-
-impl MariaDbTemplates {
-    #[must_use]
-    pub fn new(pool: MySqlPool) -> Self {
-        Self { pool }
-    }
-}
-
-#[derive(FromRow)]
-struct TemplateRow {
-    kind: String,
-    channel: String,
-    lang: String,
-    subject: String,
-    body: String,
-    default_subject: String,
-    default_body: String,
-}
-
-impl TemplateRepository for MariaDbTemplates {
-    fn list(&self) -> BoxFuture<'_, anyhow::Result<Vec<StoredTemplate>>> {
-        Box::pin(async move {
-            let rows: Vec<TemplateRow> = sqlx::query_as(
-                "SELECT kind, channel, lang, subject, body, default_subject, default_body \
-                 FROM message_templates ORDER BY kind, channel, lang",
-            )
-            .fetch_all(&self.pool)
-            .await
-            .context("cannot read the message templates")?;
-            rows.into_iter()
-                .filter_map(|row| {
-                    // A template of a later feature is ignored by this version.
-                    let kind = TemplateKind::parse(&row.kind)?;
-                    Some((kind, row))
-                })
-                .map(|(kind, row)| {
-                    Ok(StoredTemplate {
-                        kind,
-                        channel: Channel::parse(&row.channel)
-                            .context("unknown template channel stored")?,
-                        lang: parse_lang(&row.lang)?,
-                        subject: row.subject,
-                        body: row.body,
-                        default_subject: row.default_subject,
-                        default_body: row.default_body,
-                    })
-                })
-                .collect()
-        })
-    }
-
-    fn save<'a>(
-        &'a self,
-        kind: TemplateKind,
-        channel: Channel,
-        lang: Lang,
-        subject: &'a str,
-        body: &'a str,
-    ) -> BoxFuture<'a, anyhow::Result<bool>> {
-        Box::pin(async move {
-            let result = sqlx::query(
-                "UPDATE message_templates SET subject = ?, body = ? \
-                 WHERE kind = ? AND channel = ? AND lang = ?",
-            )
-            .bind(subject)
-            .bind(body)
-            .bind(kind.as_str())
-            .bind(channel.as_str())
-            .bind(lang_code(lang))
-            .execute(&self.pool)
-            .await
-            .context("cannot save the message template")?;
-            let found: i64 = sqlx::query_scalar(
-                "SELECT COUNT(*) FROM message_templates WHERE kind = ? AND channel = ? AND lang = ?",
-            )
-            .bind(kind.as_str())
-            .bind(channel.as_str())
-            .bind(lang_code(lang))
-            .fetch_one(&self.pool)
-            .await
-            .context("cannot read the message template")?;
-            Ok(result.rows_affected() == 1 || found == 1)
-        })
-    }
-
-    fn restore(
-        &self,
-        kind: TemplateKind,
-        channel: Channel,
-        lang: Lang,
-    ) -> BoxFuture<'_, anyhow::Result<bool>> {
-        Box::pin(async move {
-            sqlx::query(
-                "UPDATE message_templates SET subject = default_subject, body = default_body \
-                 WHERE kind = ? AND channel = ? AND lang = ?",
-            )
-            .bind(kind.as_str())
-            .bind(channel.as_str())
-            .bind(lang_code(lang))
-            .execute(&self.pool)
-            .await
-            .context("cannot restore the message template")?;
-            let found: i64 = sqlx::query_scalar(
-                "SELECT COUNT(*) FROM message_templates WHERE kind = ? AND channel = ? AND lang = ?",
-            )
-            .bind(kind.as_str())
-            .bind(channel.as_str())
-            .bind(lang_code(lang))
-            .fetch_one(&self.pool)
-            .await
-            .context("cannot read the message template")?;
-            Ok(found == 1)
         })
     }
 }

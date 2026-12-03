@@ -13,18 +13,17 @@ use time::Date;
 use time::format_description::well_known::Rfc3339;
 
 use crate::app_state::AppState;
+use crate::application::booking_messages::ManualMessage;
 use crate::application::bookings::{
     Booking, BookingDetail, BookingError, BookingFilter, BookingInfo, BookingRequest,
     MAX_DOCUMENT_BYTES, PaymentInfo, PaymentInput,
 };
 use crate::application::messaging::QueuedMessage;
-use crate::application::templates::{Layout, StoredTemplate, TemplatesError};
 use crate::domain::booking::{BookingStatus, Guest};
 use crate::domain::house_rules::arrival_slots;
-use crate::domain::messaging::{Channel, Content};
+use crate::domain::messaging::Content;
 use crate::domain::page::{Lang, Localized};
 use crate::domain::quote::StayRequest;
-use crate::domain::templates::TemplateKind;
 use crate::http::auth::{AdminUser, ClientIp};
 use crate::http::error::ApiError;
 
@@ -52,6 +51,7 @@ pub fn admin_routes() -> Router<AppState> {
         .route("/{id}/cancel", post(cancel))
         .route("/{id}/guest", put(update_guest))
         .route("/{id}/balance-due", put(grant_more_time))
+        .route("/{id}/manual/{code}", get(manual_draft).post(send_manual))
 }
 
 /// Admin routes under `/api/admin/payment-info`.
@@ -67,15 +67,6 @@ pub fn payment_routes() -> Router<AppState> {
                     MAX_DOCUMENT_BYTES + MULTIPART_OVERHEAD_BYTES,
                 )),
         )
-}
-
-/// Admin routes under `/api/admin/templates`.
-pub fn template_routes() -> Router<AppState> {
-    Router::new()
-        .route("/", get(templates))
-        .route("/preview", post(preview))
-        .route("/{kind}/{channel}/{lang}", put(save_template))
-        .route("/{kind}/{channel}/{lang}/restore", post(restore_template))
 }
 
 impl From<BookingError> for ApiError {
@@ -94,21 +85,13 @@ impl From<BookingError> for ApiError {
                 code: "stale",
                 message: error.to_string(),
             },
+            BookingError::AlreadySent => Self::Conflict {
+                code: "already_sent",
+                message: error.to_string(),
+            },
             BookingError::TooManyAttempts => Self::TooManyRequests(error.to_string()),
             BookingError::NotFound => Self::NotFound,
             BookingError::Internal(error) => Self::Internal(error),
-        }
-    }
-}
-
-impl From<TemplatesError> for ApiError {
-    fn from(error: TemplatesError) -> Self {
-        match error {
-            TemplatesError::Invalid(errors) => {
-                Self::Invalid(errors.iter().map(ToString::to_string).collect())
-            }
-            TemplatesError::NotFound => Self::NotFound,
-            TemplatesError::Internal(error) => Self::Internal(error),
         }
     }
 }
@@ -806,176 +789,68 @@ async fn document(_user: AdminUser, State(state): State<AppState>) -> Result<Res
 }
 
 #[derive(Debug, Serialize)]
-pub struct VariableResponse {
-    name: &'static str,
-    label: &'static str,
+pub struct ManualDraftResponse {
+    name: String,
+    email: Option<ManualEmail>,
+    sms: Option<String>,
+    already_sent: bool,
 }
 
-#[derive(Debug, Serialize)]
-pub struct TemplateText {
-    lang: Lang,
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ManualEmail {
     subject: String,
+    /// HTML, without the layout.
     body: String,
-    /// Differs from the default text.
-    changed: bool,
 }
 
-#[derive(Debug, Serialize)]
-pub struct TemplateChannel {
-    channel: &'static str,
-    texts: Vec<TemplateText>,
-}
-
-#[derive(Debug, Serialize)]
-pub struct TemplateResponse {
-    kind: &'static str,
-    label: &'static str,
-    recipient: &'static str,
-    variables: Vec<VariableResponse>,
-    channels: Vec<TemplateChannel>,
-}
-
-fn template_responses(templates: &[StoredTemplate]) -> Vec<TemplateResponse> {
-    TemplateKind::ALL
-        .into_iter()
-        .map(|kind| TemplateResponse {
-            kind: kind.as_str(),
-            label: kind.label(),
-            recipient: match kind.recipient() {
-                crate::domain::templates::Recipient::Guest => "guest",
-                crate::domain::templates::Recipient::Owners => "owners",
-            },
-            variables: kind
-                .variables()
-                .into_iter()
-                .map(|variable| VariableResponse {
-                    name: variable.name,
-                    label: variable.label,
-                })
-                .collect(),
-            channels: [Channel::Email, Channel::Sms]
-                .into_iter()
-                .map(|channel| TemplateChannel {
-                    channel: channel.as_str(),
-                    texts: kind
-                        .languages()
-                        .iter()
-                        .filter_map(|lang| {
-                            templates.iter().find(|template| {
-                                template.kind == kind
-                                    && template.channel == channel
-                                    && template.lang == *lang
-                            })
-                        })
-                        .map(|template| TemplateText {
-                            lang: template.lang,
-                            subject: template.subject.clone(),
-                            body: template.body.clone(),
-                            changed: template.subject != template.default_subject
-                                || template.body != template.default_body,
-                        })
-                        .collect(),
-                })
-                .collect(),
-        })
-        .collect()
-}
-
-async fn templates(
+async fn manual_draft(
     _user: AdminUser,
     State(state): State<AppState>,
-) -> Result<Json<Vec<TemplateResponse>>, ApiError> {
-    Ok(Json(template_responses(&state.templates.list().await?)))
-}
-
-fn template_path(
-    kind: &str,
-    channel: &str,
-    lang: &str,
-) -> Result<(TemplateKind, Channel, Lang), ApiError> {
-    let kind = TemplateKind::parse(kind).ok_or(ApiError::NotFound)?;
-    let channel = Channel::parse(channel).ok_or(ApiError::NotFound)?;
-    let lang = match lang {
-        "fr" => Lang::Fr,
-        "en" => Lang::En,
-        _ => return Err(ApiError::NotFound),
-    };
-    Ok((kind, channel, lang))
+    Path((id, code)): Path<(u64, String)>,
+) -> Result<Json<ManualDraftResponse>, ApiError> {
+    let draft = state.bookings.manual_draft(id, &code).await?;
+    Ok(Json(ManualDraftResponse {
+        name: draft.name,
+        email: draft
+            .email
+            .map(|(subject, body)| ManualEmail { subject, body }),
+        sms: draft.sms,
+        already_sent: draft.already_sent,
+    }))
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct TemplateRequest {
+pub struct ManualRequest {
     #[serde(default)]
-    subject: String,
-    body: String,
+    email: Option<ManualEmail>,
+    #[serde(default)]
+    sms: Option<String>,
+    /// Sending again a message already sent by hand.
+    #[serde(default)]
+    again: bool,
 }
 
-async fn save_template(
-    _user: AdminUser,
+async fn send_manual(
+    user: AdminUser,
     State(state): State<AppState>,
-    Path((kind, channel, lang)): Path<(String, String, String)>,
-    body: Result<Json<TemplateRequest>, JsonRejection>,
+    Path((id, code)): Path<(u64, String)>,
+    body: Result<Json<ManualRequest>, JsonRejection>,
 ) -> Result<StatusCode, ApiError> {
-    let (kind, channel, lang) = template_path(&kind, &channel, &lang)?;
     let Json(request) = body.map_err(|rejection| bad_json(&rejection))?;
     state
-        .templates
-        .save(kind, channel, lang, &request.subject, &request.body)
+        .bookings
+        .send_manual(
+            id,
+            &code,
+            ManualMessage {
+                email: request.email.map(|email| (email.subject, email.body)),
+                sms: request.sms,
+                again: request.again,
+            },
+            user.0.id,
+        )
         .await?;
     Ok(StatusCode::NO_CONTENT)
-}
-
-async fn restore_template(
-    _user: AdminUser,
-    State(state): State<AppState>,
-    Path((kind, channel, lang)): Path<(String, String, String)>,
-) -> Result<StatusCode, ApiError> {
-    let (kind, channel, lang) = template_path(&kind, &channel, &lang)?;
-    state.templates.restore(kind, channel, lang).await?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PreviewRequest {
-    kind: String,
-    channel: String,
-    lang: String,
-    #[serde(default)]
-    subject: String,
-    body: String,
-}
-
-#[derive(Debug, Serialize)]
-pub struct PreviewResponse {
-    subject: String,
-    html: Option<String>,
-    text: String,
-}
-
-async fn preview(
-    _user: AdminUser,
-    State(state): State<AppState>,
-    body: Result<Json<PreviewRequest>, JsonRejection>,
-) -> Result<Json<PreviewResponse>, ApiError> {
-    let Json(request) = body.map_err(|rejection| bad_json(&rejection))?;
-    let (kind, channel, lang) = template_path(&request.kind, &request.channel, &request.lang)?;
-    let cottage = state.calendar.cottage().await?;
-    let rendered = state.templates.preview(
-        kind,
-        channel,
-        lang,
-        &request.subject,
-        &request.body,
-        &Layout {
-            cottage: cottage.name,
-            site_url: state.bookings.site_url().to_owned(),
-        },
-    )?;
-    Ok(Json(PreviewResponse {
-        subject: rendered.subject,
-        html: rendered.html,
-        text: rendered.text,
-    }))
 }
