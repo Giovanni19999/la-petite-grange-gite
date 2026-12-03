@@ -38,6 +38,9 @@ interface RulesDraft {
   alertDays: string;
   reminderDays: string;
   reminderInterval: string;
+  freeDays: string;
+  earlyPercent: string;
+  latePercent: string;
   /** Id of the rental terms page, '' for none. */
   termsPage: string;
 }
@@ -86,6 +89,9 @@ function draftOf(rules: HouseRules): RulesDraft {
     alertDays: String(rules.deposit_alert_days),
     reminderDays: String(rules.balance_reminder_days),
     reminderInterval: String(rules.balance_reminder_interval),
+    freeDays: String(rules.free_cancellation_days),
+    earlyPercent: String(rules.early_refund_percent),
+    latePercent: String(rules.late_refund_percent),
     termsPage: rules.terms_page === null ? '' : String(rules.terms_page),
   };
 }
@@ -291,6 +297,49 @@ function whole(text: string): number | null {
                   name="reminderInterval"
                   [value]="d.reminderInterval"
                   (input)="patch({ reminderInterval: reminderInterval.value })"
+                />
+              </label>
+            </div>
+          </fieldset>
+
+          <fieldset class="flex flex-col gap-3 rounded-lg border p-4">
+            <legend class="px-1 font-semibold">Annulation par le voyageur</legend>
+            <p class="text-sm text-muted-foreground">
+              Ces conditions sont copiées sur chaque réservation et montrées au voyageur avant qu'il
+              réserve. Si vous annulez vous-mêmes, tout ce qui a été reçu est remboursé.
+            </p>
+            <div class="flex flex-wrap gap-6">
+              <label class="flex flex-col gap-1 text-sm">
+                Annulation gratuite jusqu'à (jours avant l'arrivée)
+                <input
+                  #freeDays
+                  class="h-9 w-24 rounded-md border border-input px-2 text-right"
+                  inputmode="numeric"
+                  name="freeDays"
+                  [value]="d.freeDays"
+                  (input)="patch({ freeDays: freeDays.value })"
+                />
+              </label>
+              <label class="flex flex-col gap-1 text-sm">
+                Remboursé jusque-là (% de ce qui a été payé)
+                <input
+                  #earlyPercent
+                  class="h-9 w-24 rounded-md border border-input px-2 text-right"
+                  inputmode="numeric"
+                  name="earlyPercent"
+                  [value]="d.earlyPercent"
+                  (input)="patch({ earlyPercent: earlyPercent.value })"
+                />
+              </label>
+              <label class="flex flex-col gap-1 text-sm">
+                Remboursé après (%)
+                <input
+                  #latePercent
+                  class="h-9 w-24 rounded-md border border-input px-2 text-right"
+                  inputmode="numeric"
+                  name="latePercent"
+                  [value]="d.latePercent"
+                  (input)="patch({ latePercent: latePercent.value })"
                 />
               </label>
             </div>
@@ -581,6 +630,9 @@ export function rulesFrom(draft: RulesDraft): { rules: HouseRules | null; errors
     whole(draft.reminderDays),
     'Premier rappel de solde : un nombre entier de jours.',
   );
+  const freeDays = need(whole(draft.freeDays), 'Annulation gratuite : un nombre entier de jours.');
+  const earlyPercent = need(whole(draft.earlyPercent), 'Remboursement : un pourcentage entier.');
+  const latePercent = need(whole(draft.latePercent), 'Remboursement : un pourcentage entier.');
   const reminderInterval = need(
     whole(draft.reminderInterval),
     'Rappels de solde : un nombre entier de jours.',
@@ -612,6 +664,9 @@ export function rulesFrom(draft: RulesDraft): { rules: HouseRules | null; errors
       deposit_alert_days: alertDays,
       balance_reminder_days: reminderDays,
       balance_reminder_interval: reminderInterval,
+      free_cancellation_days: freeDays,
+      early_refund_percent: earlyPercent,
+      late_refund_percent: latePercent,
       terms_page: draft.termsPage === '' ? null : Number(draft.termsPage),
     },
   };

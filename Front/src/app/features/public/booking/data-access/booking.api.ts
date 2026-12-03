@@ -19,6 +19,8 @@ export interface BookingInfo {
   /** A bank details document is attached to the confirmation email. */
   document: boolean;
   terms: { slug: string; title: string } | null;
+  /** Cancellation policy of the stay asked (F010). */
+  cancellation_policy: string | null;
 }
 
 export interface GuestDetails {
@@ -79,6 +81,8 @@ export interface TrackedBooking {
     paid: number;
   };
   instructions: string;
+  /** Cancellation policy of the booking (F010). */
+  cancellation_policy: string;
 }
 
 /** Public booking API (F007). */
@@ -86,8 +90,9 @@ export interface TrackedBooking {
 export class BookingApi {
   private readonly http = inject(HttpClient);
 
-  info(lang: Lang): Observable<BookingInfo> {
-    return this.http.get<BookingInfo>('/api/booking-info', { params: { lang } });
+  info(lang: Lang, arrival?: IsoDate): Observable<BookingInfo> {
+    const params: Record<string, string> = arrival ? { lang, arrival } : { lang };
+    return this.http.get<BookingInfo>('/api/booking-info', { params });
   }
 
   book(form: BookingForm): Observable<{ reference: string; token: string } | null> {

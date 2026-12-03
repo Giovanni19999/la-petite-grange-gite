@@ -83,7 +83,14 @@ export interface BookingDetail {
   cancelled_at: string | null;
   cancel_reason: string | null;
   deposit_alert_sent_at: string | null;
+  /** Who cancelled (F010). */
+  cancelled_by: 'guest' | 'owners' | null;
+  refund_due: number | null;
+  refunded: number;
+  cancellation_policy: string;
   payments: {
+    /** A payment received or a refund made (F010). */
+    kind: 'payment' | 'refund';
     amount: number;
     paid_on: IsoDate;
     method: string;
@@ -117,6 +124,13 @@ export interface ManualSend {
   email: { subject: string; body: string } | null;
   sms: string | null;
   again: boolean;
+}
+
+export interface CancellationPreview {
+  paid: number;
+  refund_due: number;
+  free_until: IsoDate;
+  policy: string;
 }
 
 export interface PaymentInput {
@@ -157,8 +171,28 @@ export class BookingsApi {
     return this.http.post<{ status: BookingStatus }>(`${BASE}/${id}/payments`, payment);
   }
 
-  cancel(id: number, reason: string): Observable<void> {
-    return this.http.post<void>(`${BASE}/${id}/cancel`, { reason });
+  cancel(
+    id: number,
+    reason: string,
+    by: 'guest' | 'owners',
+    notifyGuest: boolean,
+  ): Observable<void> {
+    return this.http.post<void>(`${BASE}/${id}/cancel`, {
+      reason,
+      by,
+      notify_guest: notifyGuest,
+    });
+  }
+
+  /** Refund a cancellation today would give (F010). */
+  cancellationPreview(id: number, by: 'guest' | 'owners'): Observable<CancellationPreview> {
+    return this.http.get<CancellationPreview>(`${BASE}/${id}/cancellation`, {
+      params: { by },
+    });
+  }
+
+  recordRefund(id: number, refund: PaymentInput): Observable<{ refunded: number }> {
+    return this.http.post<{ refunded: number }>(`${BASE}/${id}/refunds`, refund);
   }
 
   updateGuest(id: number, guest: Guest, arrivalTime: number): Observable<void> {
