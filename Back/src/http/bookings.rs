@@ -51,6 +51,7 @@ pub fn admin_routes() -> Router<AppState> {
         .route("/{id}/payments", post(record_payment))
         .route("/{id}/cancel", post(cancel))
         .route("/{id}/guest", put(update_guest))
+        .route("/{id}/balance-due", put(grant_more_time))
 }
 
 /// Admin routes under `/api/admin/payment-info`.
@@ -299,7 +300,7 @@ fn amounts(booking: &Booking, lang: Lang) -> AmountsResponse {
         stay_total: conditions.stay_total,
         deposit: conditions.deposit,
         balance: conditions.balance,
-        balance_due: conditions.balance_due,
+        balance_due: booking.balance_due,
         tourist_tax: conditions.tourist_tax,
         paid: booking.paid_total,
     }
@@ -417,7 +418,7 @@ fn list_item(booking: &Booking, today: Date) -> ListItem {
             && booking.deposit_expected(),
         balance_late: active
             && booking.paid_total < conditions.stay_total
-            && conditions.balance_due.is_none_or(|due| due < today),
+            && booking.balance_due.is_none_or(|due| due < today),
         created_at: time_text(booking.created_at),
     }
 }
@@ -672,6 +673,26 @@ async fn update_guest(
     state
         .bookings
         .update_guest(id, request.guest, request.arrival_time, user.0.id)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BalanceDueRequest {
+    balance_due: Date,
+}
+
+async fn grant_more_time(
+    user: AdminUser,
+    State(state): State<AppState>,
+    Path(id): Path<u64>,
+    body: Result<Json<BalanceDueRequest>, JsonRejection>,
+) -> Result<StatusCode, ApiError> {
+    let Json(request) = body.map_err(|rejection| bad_json(&rejection))?;
+    state
+        .bookings
+        .grant_more_time(id, request.balance_due, user.0.id)
         .await?;
     Ok(StatusCode::NO_CONTENT)
 }

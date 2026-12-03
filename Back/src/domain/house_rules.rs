@@ -13,6 +13,7 @@ const MAX_CAPACITY: u8 = 50;
 const MAX_DAYS: u16 = 365;
 const MAX_HORIZON_MONTHS: u16 = 60;
 const MAX_EXEMPT_AGE: u8 = 25;
+const MAX_REMINDER_INTERVAL: u16 = 60;
 const FULL_BP: u32 = 10_000;
 const PERCENT: u64 = 100;
 
@@ -162,6 +163,16 @@ pub struct HouseRules {
     /// Page of the site holding the rental terms; booking is closed without it (F007).
     #[serde(default)]
     pub terms_page: Option<u64>,
+    /// First balance reminder this many days before the due date; 0: no reminder (F008).
+    #[serde(default)]
+    pub balance_reminder_days: u16,
+    /// Then a reminder every this many days until the due date (F008).
+    #[serde(default = "one_day")]
+    pub balance_reminder_interval: u16,
+}
+
+fn one_day() -> u16 {
+    1
 }
 
 /// Minutes in a day.
@@ -216,6 +227,10 @@ pub enum RuleError {
     DepartureTime,
     #[error("alerte d'acompte : de 1 à {MAX_DAYS} jours")]
     DepositAlertDays,
+    #[error("premier rappel de solde : de 0 à {MAX_DAYS} jours avant l'échéance")]
+    ReminderDays,
+    #[error("rappels de solde : tous les 1 à {MAX_REMINDER_INTERVAL} jours")]
+    ReminderInterval,
 }
 
 impl HouseRules {
@@ -265,6 +280,12 @@ impl HouseRules {
         }
         if !(1..=MAX_DAYS).contains(&self.deposit_alert_days) {
             errors.push(RuleError::DepositAlertDays);
+        }
+        if self.balance_reminder_days > MAX_DAYS {
+            errors.push(RuleError::ReminderDays);
+        }
+        if !(1..=MAX_REMINDER_INTERVAL).contains(&self.balance_reminder_interval) {
+            errors.push(RuleError::ReminderInterval);
         }
         if errors.is_empty() {
             Ok(self)
@@ -343,6 +364,16 @@ impl HouseRules {
             "Alerte d'acompte",
             days(self.deposit_alert_days),
             days(after.deposit_alert_days),
+        );
+        diff(
+            "Premier rappel de solde",
+            format!("{} avant l'échéance", days(self.balance_reminder_days)),
+            format!("{} avant l'échéance", days(after.balance_reminder_days)),
+        );
+        diff(
+            "Rappels de solde",
+            format!("tous les {}", days(self.balance_reminder_interval)),
+            format!("tous les {}", days(after.balance_reminder_interval)),
         );
         if self.terms_page != after.terms_page {
             changes.push("Page des conditions de location changée".to_owned());
@@ -444,6 +475,8 @@ mod tests {
             pets_allowed: false,
             deposit_alert_days: 7,
             terms_page: None,
+            balance_reminder_days: 7,
+            balance_reminder_interval: 3,
         }
     }
 

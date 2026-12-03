@@ -48,6 +48,8 @@ struct RulesRow {
     pets_allowed: bool,
     deposit_alert_days: u16,
     terms_page_id: Option<u64>,
+    balance_reminder_days: u16,
+    balance_reminder_interval: u16,
 }
 
 impl TryFrom<RulesRow> for HouseRules {
@@ -84,6 +86,8 @@ impl TryFrom<RulesRow> for HouseRules {
             pets_allowed: row.pets_allowed,
             deposit_alert_days: row.deposit_alert_days,
             terms_page: row.terms_page_id,
+            balance_reminder_days: row.balance_reminder_days,
+            balance_reminder_interval: row.balance_reminder_interval,
         })
     }
 }
@@ -115,7 +119,8 @@ impl HouseRulesRepository for MariaDbHouseRules {
                  arrival_weekdays, departure_weekdays, deposit_mode, deposit_percent, \
                  deposit_fixed, balance_days, tourist_tax_per_adult_night, \
                  tourist_tax_additional_bp, tourist_tax_exempt_under, arrival_from, \
-                 departure_before, pets_allowed, deposit_alert_days, terms_page_id \
+                 departure_before, pets_allowed, deposit_alert_days, terms_page_id, \
+                 balance_reminder_days, balance_reminder_interval \
                  FROM booking_rules WHERE cottage_id = ?",
             )
             .bind(cottage.0)
@@ -150,8 +155,8 @@ impl HouseRulesRepository for MariaDbHouseRules {
                  deposit_fixed = COALESCE(?, deposit_fixed), balance_days = ?, \
                  tourist_tax_per_adult_night = ?, tourist_tax_additional_bp = ?, \
                  tourist_tax_exempt_under = ?, arrival_from = ?, departure_before = ?, \
-                 pets_allowed = ?, deposit_alert_days = ?, terms_page_id = ? \
-                 WHERE cottage_id = ?",
+                 pets_allowed = ?, deposit_alert_days = ?, terms_page_id = ?, \
+                 balance_reminder_days = ?, balance_reminder_interval = ? WHERE cottage_id = ?",
             )
             .bind(rules.horizon.months)
             .bind(rules.horizon.until)
@@ -171,6 +176,8 @@ impl HouseRulesRepository for MariaDbHouseRules {
             .bind(rules.pets_allowed)
             .bind(rules.deposit_alert_days)
             .bind(rules.terms_page)
+            .bind(rules.balance_reminder_days)
+            .bind(rules.balance_reminder_interval)
             .bind(cottage.0)
             .execute(&mut *tx)
             .await

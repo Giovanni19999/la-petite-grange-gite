@@ -275,6 +275,11 @@ pub fn spawn_message_worker(
                     Ok(count) => tracing::info!(count, "late deposits alerted"),
                     Err(error) => tracing::error!(%error, "cannot look for late deposits"),
                 }
+                match bookings.remind_balances().await {
+                    Ok(0) => {}
+                    Ok(count) => tracing::info!(count, "balance reminders and alerts recorded"),
+                    Err(error) => tracing::error!(%error, "cannot look for balances to remind"),
+                }
             }
             if let Err(error) = messaging.process_due().await {
                 tracing::error!(%error, "message sending round failed");

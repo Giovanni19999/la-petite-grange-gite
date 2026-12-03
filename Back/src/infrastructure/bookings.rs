@@ -83,6 +83,9 @@ struct BookingRow {
     cancelled_at: Option<PrimitiveDateTime>,
     cancel_reason: Option<String>,
     deposit_alert_sent_at: Option<PrimitiveDateTime>,
+    balance_due: Option<Date>,
+    balance_reminded_on: Option<Date>,
+    balance_late_alert_sent_at: Option<PrimitiveDateTime>,
 }
 
 impl TryFrom<BookingRow> for Booking {
@@ -120,6 +123,11 @@ impl TryFrom<BookingRow> for Booking {
             cancelled_at: row.cancelled_at.map(PrimitiveDateTime::assume_utc),
             cancel_reason: row.cancel_reason,
             deposit_alert_sent_at: row.deposit_alert_sent_at.map(PrimitiveDateTime::assume_utc),
+            balance_due: row.balance_due,
+            balance_reminded_on: row.balance_reminded_on,
+            balance_late_alert_sent_at: row
+                .balance_late_alert_sent_at
+                .map(PrimitiveDateTime::assume_utc),
         })
     }
 }
@@ -239,6 +247,9 @@ fn created_booking(booking: &NewBooking, id: u64, reference: String) -> Booking 
         cancelled_at: None,
         cancel_reason: None,
         deposit_alert_sent_at: None,
+        balance_due: booking.conditions.balance_due,
+        balance_reminded_on: None,
+        balance_late_alert_sent_at: None,
     }
 }
 
@@ -323,7 +334,8 @@ impl BookingRepository for MariaDbBookings {
                 "SELECT id, reference, token, status, payment_mode, lang, arrival, departure, \
                  adults, children, first_name, last_name, email, phone, street, postcode, town, \
                  country, arrival_time, message, conditions, paid_total, created_at, \
-                 cancelled_at, cancel_reason, deposit_alert_sent_at FROM bookings WHERE id = ?",
+                 cancelled_at, cancel_reason, deposit_alert_sent_at, balance_due, \
+                 balance_reminded_on, balance_late_alert_sent_at FROM bookings WHERE id = ?",
             )
             .bind(id)
             .fetch_optional(&self.pool)
@@ -340,7 +352,8 @@ impl BookingRepository for MariaDbBookings {
                 "SELECT id, reference, token, status, payment_mode, lang, arrival, departure, \
                  adults, children, first_name, last_name, email, phone, street, postcode, town, \
                  country, arrival_time, message, conditions, paid_total, created_at, \
-                 cancelled_at, cancel_reason, deposit_alert_sent_at FROM bookings \
+                 cancelled_at, cancel_reason, deposit_alert_sent_at, balance_due, \
+                 balance_reminded_on, balance_late_alert_sent_at FROM bookings \
                  WHERE token = ?",
             )
             .bind(token)
@@ -364,7 +377,8 @@ impl BookingRepository for MariaDbBookings {
                 "SELECT id, reference, token, status, payment_mode, lang, arrival, departure, \
                  adults, children, first_name, last_name, email, phone, street, postcode, town, \
                  country, arrival_time, message, conditions, paid_total, created_at, \
-                 cancelled_at, cancel_reason, deposit_alert_sent_at FROM bookings \
+                 cancelled_at, cancel_reason, deposit_alert_sent_at, balance_due, \
+                 balance_reminded_on, balance_late_alert_sent_at FROM bookings \
                  WHERE cottage_id = ? AND (? IS NULL OR status = ?) \
                  AND (? IS NULL OR departure > ?) AND (? IS NULL OR arrival < ?) \
                  ORDER BY departure < ? ASC, \
@@ -568,7 +582,8 @@ impl BookingRepository for MariaDbBookings {
                 "SELECT id, reference, token, status, payment_mode, lang, arrival, departure, \
                  adults, children, first_name, last_name, email, phone, street, postcode, town, \
                  country, arrival_time, message, conditions, paid_total, created_at, \
-                 cancelled_at, cancel_reason, deposit_alert_sent_at FROM bookings \
+                 cancelled_at, cancel_reason, deposit_alert_sent_at, balance_due, \
+                 balance_reminded_on, balance_late_alert_sent_at FROM bookings \
                  WHERE cottage_id = ? AND status = 'confirmee' AND paid_total < deposit \
                  AND deposit_alert_sent_at IS NULL ORDER BY created_at",
             )
@@ -577,6 +592,132 @@ impl BookingRepository for MariaDbBookings {
             .await
             .context("cannot read the bookings waiting for their deposit")?;
             bookings(rows)
+        })
+    }
+
+    fn balance_candidates(
+        &self,
+        cottage: CottageId,
+    ) -> BoxFuture<'_, anyhow::Result<Vec<Booking>>> {
+        Box::pin(async move {
+            let rows: Vec<BookingRow> = sqlx::query_as(
+                "SELECT id, reference, token, status, payment_mode, lang, arrival, departure, \
+                 adults, children, first_name, last_name, email, phone, street, postcode, town, \
+                 country, arrival_time, message, conditions, paid_total, created_at, \
+                 cancelled_at, cancel_reason, deposit_alert_sent_at, balance_due, \
+                 balance_reminded_on, balance_late_alert_sent_at FROM bookings \
+                 WHERE cottage_id = ? AND status IN ('confirmee', 'acompte_recu') \
+                 AND balance_due IS NOT NULL AND paid_total < stay_total ORDER BY arrival",
+            )
+            .bind(cottage.0)
+            .fetch_all(&self.pool)
+            .await
+            .context("cannot read the bookings waiting for their balance")?;
+            bookings(rows)
+        })
+    }
+
+    fn mark_balance_reminder<'a>(
+        &'a self,
+        id: u64,
+        today: Date,
+        event: &'a NewEvent,
+        messages: &'a [crate::domain::messaging::OutgoingMessage],
+    ) -> BoxFuture<'a, anyhow::Result<bool>> {
+        Box::pin(async move {
+            let mut tx = self
+                .pool
+                .begin()
+                .await
+                .context("cannot start a transaction")?;
+            let updated = sqlx::query(
+                "UPDATE bookings SET balance_reminded_on = ? \
+                 WHERE id = ? AND (balance_reminded_on IS NULL OR balance_reminded_on < ?)",
+            )
+            .bind(today)
+            .bind(id)
+            .bind(today)
+            .execute(&mut *tx)
+            .await
+            .context("cannot record the balance reminder")?;
+            if updated.rows_affected() != 1 {
+                return Ok(false);
+            }
+            insert_event(&mut *tx, id, event).await?;
+            for message in messages {
+                insert_message(&mut *tx, message, event.at, Some(id)).await?;
+            }
+            tx.commit()
+                .await
+                .context("cannot commit the balance reminder")?;
+            Ok(true)
+        })
+    }
+
+    fn mark_balance_late<'a>(
+        &'a self,
+        id: u64,
+        event: &'a NewEvent,
+        messages: &'a [crate::domain::messaging::OutgoingMessage],
+    ) -> BoxFuture<'a, anyhow::Result<bool>> {
+        Box::pin(async move {
+            let mut tx = self
+                .pool
+                .begin()
+                .await
+                .context("cannot start a transaction")?;
+            let updated = sqlx::query(
+                "UPDATE bookings SET balance_late_alert_sent_at = ? \
+                 WHERE id = ? AND balance_late_alert_sent_at IS NULL",
+            )
+            .bind(to_db(event.at))
+            .bind(id)
+            .execute(&mut *tx)
+            .await
+            .context("cannot record the late balance alert")?;
+            if updated.rows_affected() != 1 {
+                return Ok(false);
+            }
+            insert_event(&mut *tx, id, event).await?;
+            for message in messages {
+                insert_message(&mut *tx, message, event.at, Some(id)).await?;
+            }
+            tx.commit()
+                .await
+                .context("cannot commit the late balance alert")?;
+            Ok(true)
+        })
+    }
+
+    fn set_balance_due<'a>(
+        &'a self,
+        id: u64,
+        due: Date,
+        event: &'a NewEvent,
+    ) -> BoxFuture<'a, anyhow::Result<bool>> {
+        Box::pin(async move {
+            let mut tx = self
+                .pool
+                .begin()
+                .await
+                .context("cannot start a transaction")?;
+            let updated = sqlx::query(
+                "UPDATE bookings SET balance_due = ?, balance_reminded_on = NULL, \
+                 balance_late_alert_sent_at = NULL WHERE id = ? AND status <> 'annulee'",
+            )
+            .bind(due)
+            .bind(id)
+            .execute(&mut *tx)
+            .await
+            .context("cannot change the balance due date")?;
+            if updated.rows_affected() != 1 {
+                return Ok(false);
+            }
+            insert_event(&mut *tx, id, event).await?;
+            tx.commit()
+                .await
+                .context("cannot commit the balance due date")?;
+            Ok(true)
         })
     }
 

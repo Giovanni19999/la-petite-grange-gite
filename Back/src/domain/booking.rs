@@ -195,6 +195,30 @@ pub fn valid_arrival_time(minutes: u16, rules: &HouseRules) -> bool {
     minutes >= rules.arrival_from && minutes <= LAST_ARRIVAL && minutes.is_multiple_of(SLOT_MINUTES)
 }
 
+/// Whether a balance reminder is due today (F008): reminders fall on due − `first_days`, then
+/// every `interval` days until `due`; one is due when the latest such day up to today has not
+/// been reminded yet. A missed day gives one reminder at the next run, never several.
+#[must_use]
+pub fn balance_reminder_due(
+    today: Date,
+    due: Date,
+    first_days: u16,
+    interval: u16,
+    last_reminded: Option<Date>,
+) -> bool {
+    if first_days == 0 || interval == 0 {
+        return false;
+    }
+    let start = due - time::Duration::days(i64::from(first_days));
+    if today < start || today > due {
+        return false;
+    }
+    let elapsed = (today - start).whole_days();
+    let step = i64::from(interval);
+    let latest = start + time::Duration::days(elapsed / step * step);
+    last_reminded.is_none_or(|last| last < latest)
+}
+
 /// Public reference: `LPG-2027-0042`.
 #[must_use]
 pub fn reference(year: i32, number: u32) -> String {
@@ -262,6 +286,8 @@ pub enum BookingRuleError {
     Cancelled,
     #[error("l'heure d'arrivée ne peut plus être changée en ligne le jour de l'arrivée")]
     TooLateToChange,
+    #[error("nouvelle échéance du solde : entre aujourd'hui et le jour de l'arrivée")]
+    BalanceDue,
 }
 
 /// Formats of dates and amounts in messages and screens.
@@ -355,6 +381,8 @@ mod tests {
             pets_allowed: false,
             deposit_alert_days: 7,
             terms_page: Some(3),
+            balance_reminder_days: 7,
+            balance_reminder_interval: 3,
         }
     }
 
@@ -426,6 +454,60 @@ mod tests {
     fn f007_s01_reference_format() {
         assert_eq!(reference(2027, 1), "LPG-2027-0001");
         assert_eq!(reference(2027, 12_345), "LPG-2027-12345");
+    }
+
+    #[test]
+    fn f008_s01_reminders_until_the_due_date() {
+        let due = date!(2027 - 07 - 21);
+        let mut last = None;
+        let mut sent = Vec::new();
+        let mut today = date!(2027 - 07 - 10);
+        while today <= date!(2027 - 07 - 22) {
+            // Twice a day: never two reminders the same day.
+            for _ in 0..2 {
+                if balance_reminder_due(today, due, 7, 3, last) {
+                    sent.push(today);
+                    last = Some(today);
+                }
+            }
+            today = today.next_day().unwrap();
+        }
+        assert_eq!(
+            sent,
+            vec![
+                date!(2027 - 07 - 14),
+                date!(2027 - 07 - 17),
+                date!(2027 - 07 - 20)
+            ]
+        );
+    }
+
+    #[test]
+    fn f008_reminders_catch_up_once_and_can_be_off() {
+        let due = date!(2027 - 07 - 21);
+        // Booked on 16 July, inside the window: a reminder at once, then on 17 July.
+        assert!(balance_reminder_due(date!(2027 - 07 - 16), due, 7, 3, None));
+        assert!(!balance_reminder_due(
+            date!(2027 - 07 - 16),
+            due,
+            7,
+            3,
+            Some(date!(2027 - 07 - 16))
+        ));
+        assert!(balance_reminder_due(
+            date!(2027 - 07 - 17),
+            due,
+            7,
+            3,
+            Some(date!(2027 - 07 - 16))
+        ));
+        assert!(!balance_reminder_due(
+            date!(2027 - 07 - 18),
+            due,
+            0,
+            3,
+            None
+        ));
     }
 
     #[test]
