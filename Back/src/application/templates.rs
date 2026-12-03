@@ -1,49 +1,98 @@
-//! Message templates use cases (F007, ADR-0021): list, edit, restore and preview the
-//! templates, and turn a template into the content of a message.
+//! Message templates use cases (F007, F016; ADR-0021, ADR-0023): list, edit, restore, version
+//! and preview the templates, the owners' own templates, and turn a template into the content
+//! of a message.
 
 use std::fmt;
 use std::sync::Arc;
 
+use time::OffsetDateTime;
+
+use crate::application::auth::Clock;
 use crate::application::health::BoxFuture;
+use crate::domain::auth::UserId;
 use crate::domain::messaging::{Channel, Content};
 use crate::domain::page::{Lang, sanitize_rich_text};
 use crate::domain::templates::{
-    MessageValues, TemplateError, TemplateKind, check, email_layout, html_to_text, render,
+    MessageValues, Moment, Recipient, TemplateDefinition, TemplateError, check, check_definition,
+    email_layout, html_to_text, render,
 };
 
-/// A template as stored, with its default text.
+/// A text of a template as stored, with its default text and the settings of its template.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredTemplate {
-    pub kind: TemplateKind,
+    /// Code of the template ([`TemplateDefinition::code`]).
+    pub code: String,
     pub channel: Channel,
     pub lang: Lang,
     /// Empty for an SMS.
     pub subject: String,
     /// Sanitised HTML for an email, plain text for an SMS; empty: not sent.
     pub body: String,
+    /// Empty for the owners' own templates.
     pub default_subject: String,
     pub default_body: String,
+    /// The template is switched on.
+    pub active: bool,
 }
 
-/// Port: the templates in the database.
+/// An earlier text of a template.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TemplateVersion {
+    pub id: u64,
+    pub subject: String,
+    pub body: String,
+    pub saved_at: OffsetDateTime,
+    /// Email of the owner who replaced it; `None` if the account was deleted.
+    pub author: Option<String>,
+}
+
+/// Who saves a text, and when.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Authored {
+    pub author: UserId,
+    pub at: OffsetDateTime,
+}
+
+/// A version with the text it belongs to: code, channel and language.
+pub type LocatedVersion = (String, Channel, Lang, TemplateVersion);
+
+/// Port: templates, their texts and versions in the database.
 pub trait TemplateRepository: Send + Sync {
+    fn definitions(&self) -> BoxFuture<'_, anyhow::Result<Vec<TemplateDefinition>>>;
+    /// Every text, with the active switch of its template.
     fn list(&self) -> BoxFuture<'_, anyhow::Result<Vec<StoredTemplate>>>;
-    /// False if there is no such template.
+    /// Replaces a text, keeping the previous one as a version; false if there is no such text.
     fn save<'a>(
         &'a self,
-        kind: TemplateKind,
+        code: &'a str,
         channel: Channel,
         lang: Lang,
         subject: &'a str,
         body: &'a str,
+        authored: Authored,
     ) -> BoxFuture<'a, anyhow::Result<bool>>;
-    /// Puts the default text back; false if there is no such template.
-    fn restore(
-        &self,
-        kind: TemplateKind,
+    /// Earlier texts, latest first.
+    fn versions<'a>(
+        &'a self,
+        code: &'a str,
         channel: Channel,
         lang: Lang,
-    ) -> BoxFuture<'_, anyhow::Result<bool>>;
+    ) -> BoxFuture<'a, anyhow::Result<Vec<TemplateVersion>>>;
+    /// A version of a text: its code, channel, language and content.
+    fn version(&self, id: u64) -> BoxFuture<'_, anyhow::Result<Option<LocatedVersion>>>;
+    /// Creates a template of the owners with empty texts in its languages.
+    fn create<'a>(
+        &'a self,
+        definition: &'a TemplateDefinition,
+        languages: &'a [Lang],
+    ) -> BoxFuture<'a, anyhow::Result<()>>;
+    /// Changes the name, moment and switch of a template; false if there is no such template.
+    fn update<'a>(
+        &'a self,
+        definition: &'a TemplateDefinition,
+    ) -> BoxFuture<'a, anyhow::Result<bool>>;
+    /// Deletes an owners' template with its texts and versions; false if there is none.
+    fn delete<'a>(&'a self, code: &'a str) -> BoxFuture<'a, anyhow::Result<bool>>;
 }
 
 /// Why a template use case is refused.
@@ -53,6 +102,8 @@ pub enum TemplatesError {
     Invalid(Vec<TemplateError>),
     #[error("modèle introuvable")]
     NotFound,
+    #[error("les modèles du site ne peuvent pas être supprimés, seulement désactivés")]
+    SystemTemplate,
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
 }
@@ -73,18 +124,36 @@ pub struct Rendered {
     pub text: String,
 }
 
-/// The template of `kind` and `channel` to use in `lang`: French when the text in `lang` is
-/// empty; `None` when the French text is empty too (the message is not sent).
+/// A template with its texts, for the screen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TemplateView {
+    pub definition: TemplateDefinition,
+    pub texts: Vec<StoredTemplate>,
+}
+
+/// Settings of a template typed by the owners.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TemplateSettings {
+    pub name: String,
+    pub recipient: Recipient,
+    pub moment: Moment,
+    pub active: bool,
+}
+
+/// The text of `code` and `channel` to use in `lang`, when its template is switched on:
+/// French when the text in `lang` is empty; `None` when the French text is empty too (the
+/// message is not sent).
 #[must_use]
-pub fn pick(
-    templates: &[StoredTemplate],
-    kind: TemplateKind,
+pub fn pick<'a>(
+    templates: &'a [StoredTemplate],
+    code: &str,
     channel: Channel,
     lang: Lang,
-) -> Option<&StoredTemplate> {
+) -> Option<&'a StoredTemplate> {
     let find = |lang: Lang| {
         templates.iter().find(|template| {
-            template.kind == kind
+            template.code == code
+                && template.active
                 && template.channel == channel
                 && template.lang == lang
                 && !template.body.trim().is_empty()
@@ -106,15 +175,7 @@ pub fn content(
     Ok(match template.channel {
         Channel::Email => {
             let body = render(&template.body, values, true)?;
-            Content::Email {
-                subject: render(&template.subject, values, false)?
-                    .replace('\n', " ")
-                    .trim()
-                    .to_owned(),
-                text: html_to_text(&body),
-                html: Some(email_layout(&layout.cottage, &body, &layout.site_url)),
-                attachments: Vec::new(),
-            }
+            email_content(&render(&template.subject, values, false)?, &body, layout)
         }
         Channel::Sms => Content::Sms {
             text: render(&template.body, values, false)?.trim().to_owned(),
@@ -122,10 +183,33 @@ pub fn content(
     })
 }
 
+/// An email from a subject and a body already rendered (HTML), in the layout.
+#[must_use]
+pub fn email_content(subject: &str, body: &str, layout: &Layout) -> Content {
+    Content::Email {
+        subject: subject.replace('\n', " ").trim().to_owned(),
+        text: html_to_text(body),
+        html: Some(email_layout(&layout.cottage, body, &layout.site_url)),
+        attachments: Vec::new(),
+    }
+}
+
+/// Sanitised email HTML, empty when it has no text.
+#[must_use]
+pub fn clean_email_body(body: &str) -> String {
+    let body = sanitize_rich_text(body);
+    if html_to_text(&body).trim().is_empty() {
+        String::new()
+    } else {
+        body
+    }
+}
+
 /// Template use cases.
 #[derive(Clone)]
 pub struct TemplatesService {
     templates: Arc<dyn TemplateRepository>,
+    clock: Arc<dyn Clock>,
 }
 
 impl fmt::Debug for TemplatesService {
@@ -134,13 +218,20 @@ impl fmt::Debug for TemplatesService {
     }
 }
 
+/// Random code of an owners' template.
+fn new_code() -> String {
+    let mut bytes = [0_u8; 6];
+    rand::fill(&mut bytes);
+    format!("custom-{}", hex::encode(bytes))
+}
+
 impl TemplatesService {
     #[must_use]
-    pub fn new(templates: Arc<dyn TemplateRepository>) -> Self {
-        Self { templates }
+    pub fn new(templates: Arc<dyn TemplateRepository>, clock: Arc<dyn Clock>) -> Self {
+        Self { templates, clock }
     }
 
-    /// Every template.
+    /// Every text.
     ///
     /// # Errors
     ///
@@ -149,50 +240,98 @@ impl TemplatesService {
         self.templates.list().await
     }
 
+    /// Every template.
+    ///
+    /// # Errors
+    ///
+    /// Infrastructure errors.
+    pub async fn definitions(&self) -> anyhow::Result<Vec<TemplateDefinition>> {
+        self.templates.definitions().await
+    }
+
+    /// Every template with its texts, the site's first.
+    ///
+    /// # Errors
+    ///
+    /// Infrastructure errors.
+    pub async fn views(&self) -> anyhow::Result<Vec<TemplateView>> {
+        let texts = self.templates.list().await?;
+        Ok(self
+            .templates
+            .definitions()
+            .await?
+            .into_iter()
+            .map(|definition| TemplateView {
+                texts: texts
+                    .iter()
+                    .filter(|text| {
+                        text.code == definition.code
+                            && definition.recipient.languages().contains(&text.lang)
+                    })
+                    .cloned()
+                    .collect(),
+                definition,
+            })
+            .collect())
+    }
+
+    async fn definition(&self, code: &str) -> Result<TemplateDefinition, TemplatesError> {
+        self.templates
+            .definitions()
+            .await?
+            .into_iter()
+            .find(|definition| definition.code == code)
+            .ok_or(TemplatesError::NotFound)
+    }
+
     /// The subject and body cleaned (HTML sanitised for an email), or every problem.
     fn cleaned(
-        kind: TemplateKind,
+        recipient: Recipient,
         channel: Channel,
         lang: Lang,
         subject: &str,
         body: &str,
     ) -> Result<(String, String), TemplatesError> {
-        if !kind.languages().contains(&lang) {
+        if !recipient.languages().contains(&lang) {
             return Err(TemplatesError::NotFound);
         }
         let (subject, body) = match channel {
-            Channel::Email => {
-                let body = sanitize_rich_text(body);
-                let body = if html_to_text(&body).trim().is_empty() {
-                    String::new()
-                } else {
-                    body
-                };
-                (subject.trim().to_owned(), body)
-            }
+            Channel::Email => (subject.trim().to_owned(), clean_email_body(body)),
             Channel::Sms => (String::new(), body.trim().to_owned()),
         };
-        check(kind, channel, &subject, &body).map_err(TemplatesError::Invalid)?;
+        check(recipient, channel, &subject, &body).map_err(TemplatesError::Invalid)?;
         Ok((subject, body))
     }
 
-    /// Replaces the text of a template.
+    /// Replaces the text of a template; the previous one is kept as a version.
     ///
     /// # Errors
     ///
     /// Unknown template, unknown variable or forbidden construct, infrastructure.
     pub async fn save(
         &self,
-        kind: TemplateKind,
+        code: &str,
         channel: Channel,
         lang: Lang,
         subject: &str,
         body: &str,
+        author: UserId,
     ) -> Result<(), TemplatesError> {
-        let (subject, body) = Self::cleaned(kind, channel, lang, subject, body)?;
+        let definition = self.definition(code).await?;
+        let (subject, body) = Self::cleaned(definition.recipient, channel, lang, subject, body)?;
         if self
             .templates
-            .save(kind, channel, lang, &subject, &body)
+            .save(
+                code,
+                channel,
+                lang,
+                &subject,
+                &body,
+                Authored {
+                    author,
+                    at: self.clock.now(),
+                },
+            )
             .await?
         {
             Ok(())
@@ -201,47 +340,193 @@ impl TemplatesService {
         }
     }
 
-    /// Puts the default text of a template back.
+    /// Puts the default text of a site's template back (the current one becomes a version).
     ///
     /// # Errors
     ///
-    /// Unknown template, infrastructure.
+    /// Unknown template, owners' template, infrastructure.
     pub async fn restore(
         &self,
-        kind: TemplateKind,
+        code: &str,
         channel: Channel,
         lang: Lang,
+        author: UserId,
     ) -> Result<(), TemplatesError> {
-        if self.templates.restore(kind, channel, lang).await? {
+        let definition = self.definition(code).await?;
+        if !definition.system {
+            return Err(TemplatesError::NotFound);
+        }
+        let text = self
+            .templates
+            .list()
+            .await?
+            .into_iter()
+            .find(|text| text.code == code && text.channel == channel && text.lang == lang)
+            .ok_or(TemplatesError::NotFound)?;
+        self.templates
+            .save(
+                code,
+                channel,
+                lang,
+                &text.default_subject,
+                &text.default_body,
+                Authored {
+                    author,
+                    at: self.clock.now(),
+                },
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Earlier texts of a template, latest first.
+    ///
+    /// # Errors
+    ///
+    /// Infrastructure errors.
+    pub async fn versions(
+        &self,
+        code: &str,
+        channel: Channel,
+        lang: Lang,
+    ) -> anyhow::Result<Vec<TemplateVersion>> {
+        self.templates.versions(code, channel, lang).await
+    }
+
+    /// Goes back to an earlier text (the current one becomes a version).
+    ///
+    /// # Errors
+    ///
+    /// Unknown version, infrastructure.
+    pub async fn restore_version(&self, id: u64, author: UserId) -> Result<(), TemplatesError> {
+        let (code, channel, lang, version) = self
+            .templates
+            .version(id)
+            .await?
+            .ok_or(TemplatesError::NotFound)?;
+        self.templates
+            .save(
+                &code,
+                channel,
+                lang,
+                &version.subject,
+                &version.body,
+                Authored {
+                    author,
+                    at: self.clock.now(),
+                },
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Creates a template of the owners, with empty texts; returns its code.
+    ///
+    /// # Errors
+    ///
+    /// Invalid settings, infrastructure.
+    pub async fn create(&self, settings: TemplateSettings) -> Result<String, TemplatesError> {
+        check_definition(&settings.name, settings.recipient, settings.moment)
+            .map_err(TemplatesError::Invalid)?;
+        let definition = TemplateDefinition {
+            code: new_code(),
+            name: settings.name.trim().to_owned(),
+            recipient: settings.recipient,
+            moment: settings.moment,
+            active: settings.active,
+            system: false,
+        };
+        self.templates
+            .create(&definition, settings.recipient.languages())
+            .await?;
+        Ok(definition.code)
+    }
+
+    /// Changes the name, moment and switch of a template. The site's templates keep their name,
+    /// recipient and kind of moment (only their days, time and switch change).
+    ///
+    /// # Errors
+    ///
+    /// Unknown template, invalid settings, infrastructure.
+    pub async fn update(
+        &self,
+        code: &str,
+        settings: TemplateSettings,
+    ) -> Result<(), TemplatesError> {
+        let current = self.definition(code).await?;
+        let definition = if current.system {
+            let moment = match (current.moment, settings.moment) {
+                (Moment::BeforeArrival { .. }, moment @ Moment::BeforeArrival { .. })
+                | (Moment::AfterDeparture { .. }, moment @ Moment::AfterDeparture { .. }) => {
+                    check_definition(&current.name, current.recipient, moment)
+                        .map_err(TemplatesError::Invalid)?;
+                    moment
+                }
+                (moment, _) => moment,
+            };
+            TemplateDefinition {
+                moment,
+                active: settings.active,
+                ..current
+            }
+        } else {
+            check_definition(&settings.name, current.recipient, settings.moment)
+                .map_err(TemplatesError::Invalid)?;
+            TemplateDefinition {
+                name: settings.name.trim().to_owned(),
+                moment: settings.moment,
+                active: settings.active,
+                ..current
+            }
+        };
+        if self.templates.update(&definition).await? {
             Ok(())
         } else {
             Err(TemplatesError::NotFound)
         }
     }
 
-    /// Renders an edited (not yet saved) template with sample values.
+    /// Deletes a template of the owners (messages already sent stay in the log).
+    ///
+    /// # Errors
+    ///
+    /// Unknown template, site's template, infrastructure.
+    pub async fn delete(&self, code: &str) -> Result<(), TemplatesError> {
+        if self.definition(code).await?.system {
+            return Err(TemplatesError::SystemTemplate);
+        }
+        if self.templates.delete(code).await? {
+            Ok(())
+        } else {
+            Err(TemplatesError::NotFound)
+        }
+    }
+
+    /// Renders an edited (not yet saved) text with sample values.
     ///
     /// # Errors
     ///
     /// Same refusals as saving.
-    pub fn preview(
+    pub async fn preview(
         &self,
-        kind: TemplateKind,
+        code: &str,
         channel: Channel,
         lang: Lang,
         subject: &str,
         body: &str,
         layout: &Layout,
     ) -> Result<Rendered, TemplatesError> {
-        let (subject, body) = Self::cleaned(kind, channel, lang, subject, body)?;
+        let definition = self.definition(code).await?;
+        let (subject, body) = Self::cleaned(definition.recipient, channel, lang, subject, body)?;
         let template = StoredTemplate {
-            kind,
+            code: code.to_owned(),
             channel,
             lang,
             subject,
             body,
             default_subject: String::new(),
             default_body: String::new(),
+            active: true,
         };
         Ok(
             match content(&template, &sample_values(lang, &layout.site_url), layout)? {
@@ -319,13 +604,14 @@ mod tests {
 
     fn template(lang: Lang, channel: Channel, body: &str) -> StoredTemplate {
         StoredTemplate {
-            kind: TemplateKind::BookingConfirmed,
+            code: "booking_confirmed".to_owned(),
             channel,
             lang,
             subject: "Réservation {{ sejour.reference }}".to_owned(),
             body: body.to_owned(),
             default_subject: String::new(),
             default_body: String::new(),
+            active: true,
         }
     }
 
@@ -336,21 +622,18 @@ mod tests {
             template(Lang::En, Channel::Sms, " "),
             template(Lang::En, Channel::Email, "<p>Hello</p>"),
         ];
-        let sms = pick(
-            &templates,
-            TemplateKind::BookingConfirmed,
-            Channel::Sms,
-            Lang::En,
-        );
+        let sms = pick(&templates, "booking_confirmed", Channel::Sms, Lang::En);
         assert_eq!(sms.unwrap().lang, Lang::Fr);
-        let email = pick(
-            &templates,
-            TemplateKind::BookingConfirmed,
-            Channel::Email,
-            Lang::En,
-        );
+        let email = pick(&templates, "booking_confirmed", Channel::Email, Lang::En);
         assert_eq!(email.unwrap().lang, Lang::En);
-        assert!(pick(&templates, TemplateKind::NewBooking, Channel::Sms, Lang::Fr).is_none());
+        assert!(pick(&templates, "new_booking", Channel::Sms, Lang::Fr).is_none());
+    }
+
+    #[test]
+    fn f016_s09_switched_off_templates_are_not_picked() {
+        let mut off = template(Lang::Fr, Channel::Sms, "Bonjour");
+        off.active = false;
+        assert!(pick(&[off], "booking_confirmed", Channel::Sms, Lang::Fr).is_none());
     }
 
     #[test]
@@ -386,9 +669,9 @@ mod tests {
     }
 
     #[test]
-    fn saving_sanitises_the_html_and_refuses_unknown_variables() {
+    fn saving_sanitises_the_html_and_refuses_other_languages() {
         let (_, body) = TemplatesService::cleaned(
-            TemplateKind::NewBooking,
+            Recipient::Owners,
             Channel::Email,
             Lang::Fr,
             "Objet",
@@ -398,7 +681,7 @@ mod tests {
         assert_eq!(body, "<p>Hi</p>");
         assert!(matches!(
             TemplatesService::cleaned(
-                TemplateKind::NewBooking,
+                Recipient::Owners,
                 Channel::Email,
                 Lang::En,
                 "Objet",
@@ -406,5 +689,13 @@ mod tests {
             ),
             Err(TemplatesError::NotFound)
         ));
+    }
+
+    #[test]
+    fn owners_template_codes_are_random() {
+        let code = new_code();
+        assert!(code.starts_with("custom-"));
+        assert_eq!(code.len(), 19);
+        assert_ne!(code, new_code());
     }
 }

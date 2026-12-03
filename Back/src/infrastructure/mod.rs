@@ -17,3 +17,4 @@ pub mod pages;
 pub mod pricing;
 pub mod sms;
 pub mod smtp;
+pub mod templates;

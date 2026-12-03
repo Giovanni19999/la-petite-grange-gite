@@ -244,6 +244,20 @@ pub fn unavailable_nights(
 /// 01:00 UTC to the last Sunday of October 01:00 UTC, as in every EU country).
 #[must_use]
 pub fn paris_date(instant: OffsetDateTime) -> Date {
+    paris_local(instant).date()
+}
+
+/// Date and minutes after midnight in Europe/Paris of a UTC instant (F016).
+#[must_use]
+pub fn paris_clock(instant: OffsetDateTime) -> (Date, u16) {
+    let local = paris_local(instant);
+    (
+        local.date(),
+        u16::from(local.hour()) * 60 + u16::from(local.minute()),
+    )
+}
+
+fn paris_local(instant: OffsetDateTime) -> OffsetDateTime {
     let utc = instant.to_offset(UtcOffset::UTC);
     let year = utc.year();
     let summer_starts = last_sunday_at_one_utc(year, Month::March);
@@ -253,7 +267,7 @@ pub fn paris_date(instant: OffsetDateTime) -> Date {
     } else {
         1
     };
-    (utc + Duration::hours(offset_hours)).date()
+    utc + Duration::hours(offset_hours)
 }
 
 fn last_sunday_at_one_utc(year: i32, month: Month) -> OffsetDateTime {
