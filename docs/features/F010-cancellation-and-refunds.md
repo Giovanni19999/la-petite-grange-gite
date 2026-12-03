@@ -1,7 +1,7 @@
 ---
 id: F010
 title: "Cancellation policy, refund due, refunds recorded, guest told"
-status: frozen
+status: implemented
 version: 2
 adr: [ADR-0010, ADR-0019, ADR-0020, ADR-0021, ADR-0023]
 ---
@@ -93,7 +93,14 @@ Feature: Cancellation and refunds
 
 | Scenario | Test |
 |---|---|
-| F010-S01 → S08 | to be filled in when implemented |
+| F010-S01 | `Back/src/domain/booking.rs::tests::f010_s01_s03_s04_*`, `Back/tests/cancellation.rs::f010_s01_s02_s03_s04_*` |
+| F010-S02 | `Back/tests/cancellation.rs::f010_s01_s02_s03_s04_*` |
+| F010-S03 | `Back/src/domain/booking.rs::tests::f010_s01_s03_s04_*`, `Back/tests/cancellation.rs::f010_s01_s02_s03_s04_*` |
+| F010-S04 | `Back/src/domain/booking.rs::tests::f010_s01_s03_s04_*`, `Back/tests/cancellation.rs::f010_s01_s02_s03_s04_*`, `Front/src/app/features/admin/bookings/bookings.page.spec.ts` |
+| F010-S05 | `Back/tests/cancellation.rs::f010_s05_*` |
+| F010-S06 | `Back/tests/cancellation.rs::f010_s06_*`, `Front/src/app/features/admin/bookings/bookings.page.spec.ts` |
+| F010-S07 | `Back/tests/cancellation.rs::f010_s07_*`, `Front/src/app/features/admin/bookings/bookings.page.spec.ts` |
+| F010-S08 | `Back/src/domain/booking.rs::tests::f010_s08_*`, `Back/tests/cancellation.rs::f010_s08_*`, `Front/src/app/features/public/booking/booking.page.spec.ts` |
 
 ## Changelog
 
