@@ -4,6 +4,7 @@
 
 mod common;
 
+use std::fmt::Write as _;
 use std::sync::{Arc, Mutex};
 
 use axum::Router;
@@ -70,12 +71,14 @@ fn ics_date(date: Date) -> String {
 fn calendar(events: &[(&str, Date, Date)]) -> String {
     let mut text = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Fake//EN\r\n".to_owned();
     for (uid, start, end) in events {
-        text.push_str(&format!(
+        write!(
+            text,
             "BEGIN:VEVENT\r\nUID:{uid}\r\nDTSTART;VALUE=DATE:{}\r\nDTEND;VALUE=DATE:{}\r\n\
              SUMMARY:Reserved\r\nEND:VEVENT\r\n",
             ics_date(*start),
             ics_date(*end)
-        ));
+        )
+        .unwrap();
     }
     text.push_str("END:VCALENDAR\r\n");
     text
