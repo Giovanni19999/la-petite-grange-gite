@@ -159,6 +159,24 @@ describe('F007 bookings screens', () => {
     expect(page().querySelector('[data-testid="status"]')!.textContent).toContain('Acompte reçu');
   });
 
+  it('F008-S04 grants more time to pay the balance', async () => {
+    await openDetail();
+    const due = page().querySelector<HTMLInputElement>('[name="balanceDue"]')!;
+    expect(due.value).toBe('2027-06-10');
+    due.value = '2027-06-20';
+    button('Accorder un délai').click();
+    await settle();
+    const request = http.expectOne('/api/admin/bookings/1/balance-due');
+    expect(request.request.body).toEqual({ balance_due: '2027-06-20' });
+    request.flush(null, { status: 204, statusText: 'No Content' });
+    await settle();
+    http.expectOne('/api/admin/bookings/1').flush({
+      ...DETAIL,
+      amounts: { ...DETAIL.amounts, balance_due: '2027-06-20' },
+    });
+    await settle();
+  });
+
   it('F007-S11 cancels after confirmation, with a reason', async () => {
     await openDetail();
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);

@@ -149,4 +149,9 @@ export class BookingsApi {
   updateGuest(id: number, guest: Guest, arrivalTime: number): Observable<void> {
     return this.http.put<void>(`${BASE}/${id}/guest`, { guest, arrival_time: arrivalTime });
   }
+
+  /** More time to pay the balance (F008). */
+  grantMoreTime(id: number, balanceDue: IsoDate): Observable<void> {
+    return this.http.put<void>(`${BASE}/${id}/balance-due`, { balance_due: balanceDue });
+  }
 }

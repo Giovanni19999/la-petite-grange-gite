@@ -25,6 +25,8 @@ const SEED: HouseRules = {
   pets_allowed: false,
   deposit_alert_days: 7,
   terms_page: null,
+  balance_reminder_days: 7,
+  balance_reminder_interval: 3,
 };
 
 const PAYMENT: PaymentInfo = {
