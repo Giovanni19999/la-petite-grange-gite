@@ -14,7 +14,7 @@ One sheet per feature, using the [template](000-template.md). A feature is coded
 | [F007](F007-instant-booking-with-deposit.md) | Direct booking confirmed at once, deposit paid offline, online payment prepared; editable booking messages | implemented | 0005, 0006, 0010, 0015, 0019, 0020, 0021 |
 | [F008](F008-balance-reminders-auto-cancellation.md) | Balance reminders to the guest, late balance alert, more time granted | implemented | 0010, 0019, 0020, 0021 |
 | [F009](F009-last-minute-booking.md) | Last-minute booking: 100 % online or bank transfer within 3 days | draft | 0005, 0006, 0010 |
-| [F010](F010-cancellation-and-refunds.md) | Cancellation and refunds | draft | 0005, 0006, 0010 |
+| [F010](F010-cancellation-and-refunds.md) | Cancellation policy, refund due, refunds recorded, guest told | frozen | 0010, 0019, 0020, 0021, 0023 |
 | [F011](F011-tourist-tax.md) | Tourist tax (3-star rate) paid on arrival | draft | 0010 |
 | [F012](F012-vat-and-invoices.md) | VAT ready (disabled by default), invoices | draft | 0010 |
 | [F013](F013-channel-manager-sync.md) | Channel manager synchronisation, connection monitoring, platform retirement | draft | 0007, 0008, 0010 |
