@@ -18,6 +18,7 @@ use crate::application::bookings::{
 };
 use crate::application::calendar::{CalendarPorts, CalendarService};
 use crate::application::house_rules::HouseRulesService;
+use crate::application::ical::IcalService;
 use crate::application::media::{MediaPorts, MediaService, MediaSettings};
 use crate::application::messaging::{DocumentStore, Mailer, MessagingService, SmsSender};
 use crate::application::offers::OffersService;
@@ -34,6 +35,7 @@ use crate::infrastructure::bookings::{MariaDbBookings, MariaDbTemplates};
 use crate::infrastructure::calendar::{MariaDbBlockedPeriods, MariaDbCottages};
 use crate::infrastructure::documents::FsDocuments;
 use crate::infrastructure::house_rules::MariaDbHouseRules;
+use crate::infrastructure::ical::{HttpFeeds, MariaDbIcal};
 use crate::infrastructure::images::WebpImageProcessor;
 use crate::infrastructure::mariadb::{MariaDbProbe, lazy_pool, migrate};
 use crate::infrastructure::media::MariaDbMedia;
@@ -137,13 +139,14 @@ impl Infrastructure {
         Ok(state)
     }
 
-    /// Starts the background task that sends the queued messages (F025, ADR-0019) and
-    /// alerts the owners of late deposits (F007).
+    /// Starts the background task that sends the queued messages (F025, ADR-0019), alerts the
+    /// owners of late deposits (F007) and reads the platforms' calendars (F014, ADR-0022).
     #[must_use]
     pub fn start_message_worker(&self, state: &AppState) -> tokio::task::JoinHandle<()> {
         spawn_message_worker(
             state.messaging.clone(),
             state.bookings.clone(),
+            state.ical.clone(),
             Duration::from_secs(u64::from(self.config.messaging.worker_interval_seconds)),
         )
     }
@@ -234,13 +237,17 @@ pub fn calendar_service(pool: &MySqlPool, availability_max_days: u32) -> Calenda
 
 /// How often late deposits are looked for (F007).
 const DEPOSIT_CHECK: Duration = Duration::from_secs(3600);
+/// How often the iCal feeds whose interval has passed are looked for (F014).
+const ICAL_CHECK: Duration = Duration::from_secs(60);
 
 /// Background task: marks the messages interrupted by a stop `to_check`, then sends the due
-/// messages every `interval` and looks for late deposits every hour, until aborted.
+/// messages every `interval`, reads the iCal feeds that are due and looks for late deposits
+/// every hour, until aborted.
 #[must_use]
 pub fn spawn_message_worker(
     messaging: Arc<MessagingService>,
     bookings: Arc<BookingService>,
+    ical: Arc<IcalService>,
     interval: Duration,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
@@ -252,8 +259,15 @@ pub fn spawn_message_worker(
         let mut ticker = tokio::time::interval(interval);
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut last_check: Option<tokio::time::Instant> = None;
+        let mut last_ical: Option<tokio::time::Instant> = None;
         loop {
             ticker.tick().await;
+            if last_ical.is_none_or(|at| at.elapsed() >= ICAL_CHECK) {
+                last_ical = Some(tokio::time::Instant::now());
+                if let Err(error) = ical.sync_due().await {
+                    tracing::error!(%error, "iCal reading round failed");
+                }
+            }
             if last_check.is_none_or(|at| at.elapsed() >= DEPOSIT_CHECK) {
                 last_check = Some(tokio::time::Instant::now());
                 match bookings.alert_late_deposits().await {
@@ -347,6 +361,14 @@ pub fn app_state(
     let templates = Arc::new(TemplatesService::new(Arc::new(MariaDbTemplates::new(
         pool.clone(),
     ))));
+    let ical = Arc::new(IcalService::new(
+        Arc::new(MariaDbIcal::new(pool.clone())),
+        Arc::new(HttpFeeds::new()?),
+        Arc::new(MariaDbCottages::new(pool.clone())),
+        messaging.clone(),
+        Arc::new(SystemClock),
+        &settings.bookings.site_url,
+    ));
     let bookings_db = Arc::new(MariaDbBookings::new(pool.clone()));
     let payments: Arc<dyn PaymentGateway> = match settings.bookings.payment_provider {
         PaymentProvider::None => Arc::new(NoPayment),
@@ -367,6 +389,7 @@ pub fn app_state(
             rules: house_rules.clone(),
             messaging: messaging.clone(),
             templates: templates.clone(),
+            ical: ical.clone(),
         },
         BookingSettings {
             site_url: settings.bookings.site_url.clone(),
@@ -391,6 +414,7 @@ pub fn app_state(
         messaging,
         templates,
         bookings,
+        ical,
         serve_media_dir: None,
         trust_proxy_headers: false,
     })

@@ -266,8 +266,13 @@ impl BookingRepository for MariaDbBookings {
                  AND status IN ('en_paiement', 'confirmee', 'acompte_recu', 'soldee') \
                  AND arrival < ? AND departure > ?) \
                  + (SELECT COUNT(*) FROM blocked_periods WHERE cottage_id = ? \
-                 AND start_date < ? AND (end_date IS NULL OR end_date > ?))",
+                 AND start_date < ? AND (end_date IS NULL OR end_date > ?)) \
+                 + (SELECT COUNT(*) FROM imported_stays WHERE cottage_id = ? \
+                 AND start_date < ? AND end_date > ?)",
             )
+            .bind(booking.cottage.0)
+            .bind(stay.departure)
+            .bind(stay.arrival)
             .bind(booking.cottage.0)
             .bind(stay.departure)
             .bind(stay.arrival)
@@ -628,8 +633,17 @@ impl StayCalendar for MariaDbBookings {
             let rows: Vec<StayRow> = sqlx::query_as(
                 "SELECT reference, arrival, departure FROM bookings WHERE cottage_id = ? \
                  AND status IN ('en_paiement', 'confirmee', 'acompte_recu', 'soldee') \
-                 AND departure > ? AND (? IS NULL OR arrival < ?) ORDER BY arrival",
+                 AND departure > ? AND (? IS NULL OR arrival < ?) \
+                 UNION ALL SELECT CONCAT('séjour ', c.name) AS reference, \
+                 s.start_date AS arrival, s.end_date AS departure \
+                 FROM imported_stays s JOIN channels c ON c.id = s.channel_id \
+                 WHERE s.cottage_id = ? AND s.end_date > ? AND (? IS NULL OR s.start_date < ?) \
+                 ORDER BY arrival",
             )
+            .bind(cottage.0)
+            .bind(range.start)
+            .bind(range.end)
+            .bind(range.end)
             .bind(cottage.0)
             .bind(range.start)
             .bind(range.end)

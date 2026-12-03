@@ -6,6 +6,7 @@ pub mod bookings;
 pub mod calendar;
 pub mod health;
 pub mod house_rules;
+pub mod ical;
 pub mod media;
 pub mod messaging;
 pub mod offers;
