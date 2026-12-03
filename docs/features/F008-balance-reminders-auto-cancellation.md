@@ -1,7 +1,7 @@
 ---
 id: F008
 title: "Balance reminders to the guest, late balance alert to the owners, more time granted"
-status: frozen
+status: implemented
 version: 2
 adr: [ADR-0010, ADR-0019, ADR-0020, ADR-0021]
 ---
@@ -82,7 +82,12 @@ Feature: Balance reminders
 
 | Scenario | Test |
 |---|---|
-| F008-S01 → S06 | to be filled in when implemented |
+| F008-S01 | `Back/src/domain/booking.rs::tests::f008_*`, `Back/tests/balance.rs::f008_s01_s02_*` |
+| F008-S02 | `Back/tests/balance.rs::f008_s01_s02_*` |
+| F008-S03 | `Back/tests/balance.rs::f008_s03_s04_*` |
+| F008-S04 | `Back/tests/balance.rs::f008_s03_s04_*`, `Front/src/app/features/admin/bookings/bookings.page.spec.ts` |
+| F008-S05 | `Back/tests/balance.rs::f008_s05_*` |
+| F008-S06 | `Back/tests/balance.rs::f008_s06_*` |
 
 ## Changelog
 
