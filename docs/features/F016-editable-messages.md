@@ -1,88 +1,103 @@
 ---
 id: F016
-title: "Editable emails and SMS, scheduled and manual messages"
-status: draft
-version: 1
-adr: [ADR-0010, ADR-0015]
+title: "Scheduled and manual messages, owners' own templates, template versions"
+status: frozen
+version: 2
+adr: [ADR-0010, ADR-0015, ADR-0019, ADR-0021, ADR-0023]
 ---
 
-# F016 - Editable emails and SMS, scheduled and manual messages
+# F016 - Scheduled and manual messages, owners' own templates, template versions
 
 ## User story
 
 As an owner,
-I want to write every email and SMS sent by the site myself, choose when they are sent and see what was sent,
+I want to write every email and SMS sent by the site myself, choose when they are sent, send some by hand and go back to an earlier text,
 so that guests receive my words at the right moment, in their language.
 
 ## Business rules
 
-* Every automatic message is a **template** linked to a **trigger**: booking confirmed, new booking (owners), payment abandoned, balance reminder, imminent cancellation, cancellation for unpaid balance, waiting for transfer (guest and owners), transfer reminder, cancellation for transfer not received, platform conflict, payment received, practical information (default D-2 at 10:00, at once if booked less than 2 days before), after-stay review request (default D+1), cancellation, contact acknowledgement, new contact message (owners, `Reply-To` visitor), new review to moderate (owners), review refused; plus **free templates** (X days before arrival / after departure, or manual).
-* **Manual templates** (e.g. "Bon séjour") are never scheduled: sent only on request from the booking, with a prefilled preview editable before sending, once by default (confirmation to send again).
-* Per template: recipient (guest / owners), channel (email, SMS, both), offset, active, FR and EN versions (sent in the guest's language, French fallback). Default templates are seeded and can be **restored**; versions are kept with rollback.
-* **Editor**: email subject + body with the rich text editor (ADR-0015, plus an image of the media library), fixed layout (header, footer, cottage colours) readable in every mail client; SMS plain text with a **character and segment counter** (GSM-7 160 / 153, Unicode 70 / 67) and a warning above 2 SMS.
-* **Variables** inserted with buttons (`{{ voyageur.prenom }}`, `{{ sejour.arrivee }}`, `{{ sejour.reference }}`, `{{ lien_suivi }}`…), dates and amounts formatted per language; unknown or misspelt variables are refused on save; allow-list of variables per trigger.
-* Rendering in a **sandbox** (no file or code access, only the given variables), HTML sanitised.
-* **Preview** with a sample or a real booking, **test send** to the owner.
-* **Sending**: queue in the database processed by a scheduled task, retried on failure, never sent twice (unique per booking, template and trigger); messages are recalculated or cancelled when a booking changes or is cancelled; per-booking log (template, channel, recipient, date, status sent / delivered / failed).
-* Senders behind ports (`Mailer`, `SmsSender`); the site address is the `From` (SPF / DKIM), never the visitor's; phone numbers in E.164.
+* F007 and F008 brought editable templates sent on an event (booking confirmed, new booking, deposit late, balance reminder, balance late; ADR-0021). F016 adds **when** a template is sent, **scheduled** and **manual** templates, the owners' **own templates**, and **versions**.
+* Every template has: a name, a recipient (guest or owners), an **active** switch, a **moment**, and texts per channel and language (an empty text is not sent; the guest's language falls back to French; owners read French).
+* **Moments**:
+  * *on an event* (the templates of F007 and F008; their moment cannot be changed, only switched off);
+  * *N days before the arrival at HH:MM* (0 to 60 days, Europe/Paris time); a booking made after that moment and before the arrival day gets it at once;
+  * *N days after the departure at HH:MM* (0 to 60 days); sent only within 2 days after that moment, so that a new template never writes to guests of old stays;
+  * *by hand* only (guest recipient).
+* **Seeded templates** (texts in French and English, to be completed by the owners):
+  * "Infos pratiques": guest, 2 days before the arrival at 10:00, email and SMS;
+  * "Demande d'avis": guest, 1 day after the departure at 10:00, email;
+  * "Bon séjour": guest, by hand, email and SMS.
+* **Owners' own templates**: created with a name, a recipient and a moment; their texts are written like the others; they can be deleted (messages already sent stay in the log). The site's templates cannot be deleted, only switched off.
+* **Scheduled sending** (ADR-0023): the background task computes, at each run, the messages that are due from the bookings as they are now (not cancelled) and the active templates; nothing is stored in advance, so a cancellation or a change of the templates applies at once. Each message has a unique key (booking, template, channel, recipient): never sent twice. The booking history records "Message envoyé : <name>".
+* **Manual sending** (booking detail, "Envoyer un message"): the owner picks a template sent by hand, gets its text filled with the booking (email: subject and rich text; SMS: text with the counter), may change it, and sends it to the guest. A template already sent by hand for that booking asks for a confirmation before sending again. The sent text is logged like the others.
+* **Versions**: every save of a text keeps the previous one (time, author). The owner sees the versions of a text and can go back to one (the current text becomes a version too). "Rétablir le texte d'origine" stays for the site's templates.
+* Variables, sandboxed rendering, sanitising, preview, SMS counter, French and English: as ADR-0021 and F007. The variables allowed depend on the recipient only (owners see the guest's contact details).
 
 ## Acceptance criteria
 
 ```gherkin
-Feature: Editable messages
+Feature: Scheduled and manual messages
 
-  Scenario: F016-S01 Edit a template
-    When the owner changes the French text of "infos pratiques" and saves
-    Then the next practical information email uses the new text
-    And the previous version can be restored
+  Scenario: F016-S01 Edit a template and go back
+    When the owner changes the French text of "Infos pratiques" twice
+    Then the next practical information email uses the last text
+    And the owner can go back to the first text from its versions
 
   Scenario: F016-S02 Unknown variable refused
     When the owner saves a template containing "{{ voyageur.prenon }}"
     Then the template is refused with the name of the unknown variable
 
   Scenario: F016-S03 Language of the guest
-    Given an English-speaking guest
-    Then they receive the English version
-    Given a template without English text
-    Then the French version is sent
+    Given an English-speaking guest and a template without English text
+    Then the French text is sent
 
-  Scenario: F016-S04 Scheduled at D-2, recalculated on change
-    Given a booking arriving on 20 August
-    Then practical information is scheduled on 18 August at 10:00
-    When the arrival moves to 25 August
-    Then it is rescheduled on 23 August at 10:00
-    When the booking is cancelled
-    Then it is not sent
+  Scenario: F016-S04 Practical information at D-2, cancelled booking skipped
+    Given a booking arriving in 2 days
+    When the task runs after 10:00
+    Then the guest gets the practical information once
+    Given a booking made today for an arrival tomorrow
+    When the task runs
+    Then the guest gets it at once
+    Given a cancelled booking arriving in 2 days
+    Then nothing is sent
 
-  Scenario: F016-S05 SMS counter
-    When the owner types a 170-character SMS with an accented "é"
-    Then the counter shows the number of Unicode segments
-    And warns when it exceeds 2 SMS
+  Scenario: F016-S05 Review request only after recent stays
+    Given a stay that ended yesterday and one that ended 2 weeks ago
+    When the task runs after 10:00
+    Then only the guest of yesterday's stay gets the review request
 
   Scenario: F016-S06 Manual "Bon séjour"
-    When the owner sends "Bon séjour" from a stay in progress after editing the preview
+    When the owner sends "Bon séjour" from a booking after editing the text
     Then the edited text is sent once and logged
     And sending it again asks for confirmation
 
   Scenario: F016-S07 Never sent twice
-    When the sending task runs twice in a row
+    When the task runs twice in a row
     Then each scheduled message is sent once
 
-  Scenario: F016-S08 Sandboxed rendering
-    When a template tries to read a file or call code
-    Then rendering refuses it
+  Scenario: F016-S08 Owners' own template
+    When the owner creates "Code de la boîte à clés", guest, 1 day before the arrival at 18:00
+    And writes its SMS text
+    Then guests arriving tomorrow get it after 18:00
+    When the owner deletes it
+    Then nothing more is sent and the messages already sent stay in the log
+
+  Scenario: F016-S09 Template switched off
+    When the owner switches "Demande d'avis" off
+    Then no review request is sent
 ```
 
 ## Out of scope
 
-* Messages through the Airbnb / Booking inbox (optional, if the channel manager allows it), marketing newsletters.
+* Messages of features not built yet (payment links, transfers, cancellation for the guest F010, contact form F017, reviews F015), images in emails, messages through the platforms' inboxes, newsletters, delivery receipts of the providers.
 
 ## Tests
 
 | Scenario | Test |
 |---|---|
-| F016-S01 → S08 | to be filled in when implemented |
+| F016-S01 → S09 | to be filled in when implemented |
 
 ## Changelog
 
 * v1 (2026-11-20): first version (draft).
+* v2 (2026-12-03): frozen at the owners' request: on top of the templates of F007 and F008, moments (on an event, N days before the arrival or after the departure at a time, by hand), seeded "Infos pratiques" (D-2 10:00), "Demande d'avis" (D+1 10:00) and "Bon séjour" (by hand), owners' own templates, manual sending from the booking with an editable text, versions with going back; scheduled messages computed at each run (ADR-0023).
