@@ -67,6 +67,11 @@ export const adminRoutes: Routes = [
           import('./bookings/booking-detail.page').then((m) => m.BookingDetailPage),
       },
       {
+        path: 'calendriers',
+        title: 'Calendriers iCal - La Petite Grange',
+        loadComponent: () => import('./ical/ical.page').then((m) => m.IcalPage),
+      },
+      {
         path: 'modeles',
         title: 'Modèles de messages - La Petite Grange',
         loadComponent: () => import('./templates/templates.page').then((m) => m.TemplatesPage),
