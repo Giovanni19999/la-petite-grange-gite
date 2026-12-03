@@ -33,6 +33,10 @@ pub enum TemplateKind {
     NewBooking,
     /// To the owners, when the deposit is late.
     DepositLate,
+    /// To the guest, before the balance is due (F008).
+    BalanceReminder,
+    /// To the owners, when the balance is late (F008).
+    BalanceLate,
 }
 
 /// A variable a template may use, with the label of its button.
@@ -47,7 +51,7 @@ const fn var(name: &'static str, label: &'static str) -> Variable {
 }
 
 /// Variables every template may use.
-const COMMON: [Variable; 18] = [
+const COMMON: [Variable; 19] = [
     var("voyageur.prenom", "Prénom du voyageur"),
     var("voyageur.nom", "Nom du voyageur"),
     var("sejour.reference", "Référence"),
@@ -62,6 +66,7 @@ const COMMON: [Variable; 18] = [
     var("montants.solde", "Solde"),
     var("montants.solde_echeance", "Échéance du solde"),
     var("montants.taxe_sejour", "Taxe de séjour"),
+    var("montants.reste_a_payer", "Reste à payer"),
     var("regles.heure_arrivee", "Arrivée à partir de"),
     var("regles.heure_depart", "Départ avant"),
     var("regles.paiement", "Comment payer"),
@@ -77,7 +82,13 @@ const OWNERS_ONLY: [Variable; 4] = [
 ];
 
 impl TemplateKind {
-    pub const ALL: [Self; 3] = [Self::BookingConfirmed, Self::NewBooking, Self::DepositLate];
+    pub const ALL: [Self; 5] = [
+        Self::BookingConfirmed,
+        Self::NewBooking,
+        Self::DepositLate,
+        Self::BalanceReminder,
+        Self::BalanceLate,
+    ];
 
     /// Stored name.
     #[must_use]
@@ -86,6 +97,8 @@ impl TemplateKind {
             Self::BookingConfirmed => "booking_confirmed",
             Self::NewBooking => "new_booking",
             Self::DepositLate => "deposit_late",
+            Self::BalanceReminder => "balance_reminder",
+            Self::BalanceLate => "balance_late",
         }
     }
 
@@ -101,14 +114,16 @@ impl TemplateKind {
             Self::BookingConfirmed => "Réservation confirmée",
             Self::NewBooking => "Nouvelle réservation",
             Self::DepositLate => "Acompte non reçu",
+            Self::BalanceReminder => "Rappel de solde",
+            Self::BalanceLate => "Solde non reçu",
         }
     }
 
     #[must_use]
     pub fn recipient(self) -> Recipient {
         match self {
-            Self::BookingConfirmed => Recipient::Guest,
-            Self::NewBooking | Self::DepositLate => Recipient::Owners,
+            Self::BookingConfirmed | Self::BalanceReminder => Recipient::Guest,
+            Self::NewBooking | Self::DepositLate | Self::BalanceLate => Recipient::Owners,
         }
     }
 

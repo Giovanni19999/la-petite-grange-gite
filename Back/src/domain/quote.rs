@@ -267,6 +267,8 @@ mod tests {
             pets_allowed: false,
             deposit_alert_days: 7,
             terms_page: None,
+            balance_reminder_days: 7,
+            balance_reminder_interval: 3,
         }
     }
 

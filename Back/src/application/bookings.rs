@@ -24,7 +24,7 @@ use crate::application::templates::{Layout, StoredTemplate, TemplatesService, co
 use crate::domain::auth::UserId;
 use crate::domain::booking::{
     BookedOption, BookingRuleError, BookingStatus, Conditions, Guest, MAX_MESSAGE, MAX_NOTE,
-    PaymentMode, TermsAcceptance, date_text, money_text, valid_arrival_time,
+    PaymentMode, TermsAcceptance, balance_reminder_due, date_text, money_text, valid_arrival_time,
 };
 use crate::domain::calendar::paris_date;
 use crate::domain::house_rules::{HouseRules, clock_time};
@@ -62,6 +62,12 @@ pub struct Booking {
     pub cancelled_at: Option<OffsetDateTime>,
     pub cancel_reason: Option<String>,
     pub deposit_alert_sent_at: Option<OffsetDateTime>,
+    /// Balance due date in force: the one of the conditions, or the one granted by the owners
+    /// (F008); `None` when everything was due at booking.
+    pub balance_due: Option<Date>,
+    /// Day of the last balance reminder (F008).
+    pub balance_reminded_on: Option<Date>,
+    pub balance_late_alert_sent_at: Option<OffsetDateTime>,
 }
 
 impl Booking {
@@ -203,6 +209,33 @@ pub trait BookingRepository: Send + Sync {
         &self,
         cottage: CottageId,
     ) -> BoxFuture<'_, anyhow::Result<Vec<Booking>>>;
+    /// Bookings not cancelled whose balance is still expected (F008).
+    fn balance_candidates(&self, cottage: CottageId)
+    -> BoxFuture<'_, anyhow::Result<Vec<Booking>>>;
+    /// Records the balance reminder of `today` and queues its messages; false if a reminder was
+    /// already recorded that day.
+    fn mark_balance_reminder<'a>(
+        &'a self,
+        id: u64,
+        today: Date,
+        event: &'a NewEvent,
+        messages: &'a [OutgoingMessage],
+    ) -> BoxFuture<'a, anyhow::Result<bool>>;
+    /// Marks the late balance alert sent and queues its messages; false if already sent.
+    fn mark_balance_late<'a>(
+        &'a self,
+        id: u64,
+        event: &'a NewEvent,
+        messages: &'a [OutgoingMessage],
+    ) -> BoxFuture<'a, anyhow::Result<bool>>;
+    /// Sets a new balance due date, resets the reminders and the late alert; false if the
+    /// booking is cancelled.
+    fn set_balance_due<'a>(
+        &'a self,
+        id: u64,
+        due: Date,
+        event: &'a NewEvent,
+    ) -> BoxFuture<'a, anyhow::Result<bool>>;
     /// Marks the alert sent and queues its messages; false if it was already sent.
     fn mark_deposit_alert<'a>(
         &'a self,
@@ -773,13 +806,17 @@ impl BookingService {
             ("montants.solde", money(conditions.balance)),
             (
                 "montants.solde_echeance",
-                match conditions.balance_due {
+                match booking.balance_due {
                     Some(date) if english => format!("on {}", date_text(date, lang)),
                     Some(date) => format!("le {}", date_text(date, lang)),
                     None => at_booking.to_owned(),
                 },
             ),
             ("montants.taxe_sejour", money(conditions.tourist_tax)),
+            (
+                "montants.reste_a_payer",
+                money(conditions.stay_total.saturating_sub(booking.paid_total)),
+            ),
             (
                 "regles.heure_arrivee",
                 clock_time(conditions.rules.arrival_from),
@@ -1128,6 +1165,147 @@ impl BookingService {
             }
         }
         Ok(alerted)
+    }
+
+    /// Sends the balance reminders due today to the guests and alerts the owners once of
+    /// every late balance (F008); returns how many messages were recorded.
+    ///
+    /// # Errors
+    ///
+    /// Infrastructure errors.
+    pub async fn remind_balances(&self) -> anyhow::Result<usize> {
+        let now = self.ports.clock.now();
+        let today = paris_date(now);
+        let cottage = self.ports.cottages.default_cottage().await?;
+        let rules = self.services.rules.rules().await?;
+        let candidates = self.ports.bookings.balance_candidates(cottage.id).await?;
+        if candidates.is_empty() {
+            return Ok(0);
+        }
+        let settings = self.services.messaging.settings().await?;
+        let templates = self.services.templates.list().await?;
+        let layout = Layout {
+            cottage: cottage.name.clone(),
+            site_url: self.settings.site_url.clone(),
+        };
+        let mut recorded = 0;
+        for booking in candidates {
+            let Some(due) = booking.balance_due else {
+                continue;
+            };
+            if balance_reminder_due(
+                today,
+                due,
+                rules.balance_reminder_days,
+                rules.balance_reminder_interval,
+                booking.balance_reminded_on,
+            ) {
+                let messages = self
+                    .compose(
+                        &booking,
+                        TemplateKind::BalanceReminder,
+                        &templates,
+                        &settings,
+                        &layout,
+                    )?
+                    .into_iter()
+                    .map(|mut message| {
+                        message.key = format!("{}:{today}", message.key);
+                        message
+                    })
+                    .collect::<Vec<_>>();
+                let event = NewEvent {
+                    description: "Rappel de solde envoyé au voyageur".to_owned(),
+                    author: None,
+                    at: now,
+                };
+                if self
+                    .ports
+                    .bookings
+                    .mark_balance_reminder(booking.id, today, &event, &messages)
+                    .await?
+                {
+                    recorded += 1;
+                }
+            }
+            if today > due && booking.balance_late_alert_sent_at.is_none() {
+                let messages = self
+                    .compose(
+                        &booking,
+                        TemplateKind::BalanceLate,
+                        &templates,
+                        &settings,
+                        &layout,
+                    )?
+                    .into_iter()
+                    .map(|mut message| {
+                        message.key = format!("{}:{due}", message.key);
+                        message
+                    })
+                    .collect::<Vec<_>>();
+                let event = NewEvent {
+                    description: "Alerte aux propriétaires : solde non reçu".to_owned(),
+                    author: None,
+                    at: now,
+                };
+                if self
+                    .ports
+                    .bookings
+                    .mark_balance_late(booking.id, &event, &messages)
+                    .await?
+                {
+                    recorded += 1;
+                }
+            }
+        }
+        Ok(recorded)
+    }
+
+    /// The owners grant more time to pay the balance (F008).
+    ///
+    /// # Errors
+    ///
+    /// Unknown or cancelled booking, date before today or after the arrival, infrastructure.
+    pub async fn grant_more_time(
+        &self,
+        id: u64,
+        due: Date,
+        author: UserId,
+    ) -> Result<(), BookingError> {
+        let booking = self.find(id).await?;
+        if booking.status == BookingStatus::Cancelled {
+            return Err(BookingRuleError::Cancelled.into());
+        }
+        let today = paris_date(self.ports.clock.now());
+        if due < today || due > booking.arrival {
+            return Err(BookingRuleError::BalanceDue.into());
+        }
+        let description = format!(
+            "Délai accordé pour le solde : {} → {}",
+            booking.balance_due.map_or_else(
+                || "à la réservation".to_owned(),
+                |date| date_text(date, Lang::Fr)
+            ),
+            date_text(due, Lang::Fr)
+        );
+        let changed = self
+            .ports
+            .bookings
+            .set_balance_due(
+                id,
+                due,
+                &NewEvent {
+                    description,
+                    author: Some(author),
+                    at: self.ports.clock.now(),
+                },
+            )
+            .await?;
+        if changed {
+            Ok(())
+        } else {
+            Err(BookingRuleError::Cancelled.into())
+        }
     }
 
     /// Payment instructions, methods and document.
