@@ -18,7 +18,7 @@ One sheet per feature, using the [template](000-template.md). A feature is coded
 | [F011](F011-tourist-tax.md) | Tourist tax (3-star rate) paid on arrival | draft | 0010 |
 | [F012](F012-vat-and-invoices.md) | VAT ready (disabled by default), invoices | draft | 0010 |
 | [F013](F013-channel-manager-sync.md) | Channel manager synchronisation, connection monitoring, platform retirement | draft | 0007, 0008, 0010 |
-| [F014](F014-ical-import-export.md) | iCal import / export | draft | 0007 |
+| [F014](F014-ical-import-export.md) | iCal import / export with Airbnb and Booking, conflict alerts | frozen | 0007, 0010, 0019, 0020, 0022 |
 | [F015](F015-reviews.md) | Reviews: criteria /10, moderation, public owner replies | draft | 0007, 0009, 0010 |
 | [F016](F016-editable-messages.md) | Editable emails and SMS, scheduled and manual messages | draft | 0010, 0015 |
 | [F017](F017-contact-form.md) | Contact form with owner notification (Reply-To) | draft | 0009, 0010 |
