@@ -219,6 +219,87 @@ pub fn balance_reminder_due(
     last_reminded.is_none_or(|last| last < latest)
 }
 
+/// Who cancels a booking (F010).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CancelledBy {
+    /// The owners, at the guest's request: the policy of the booking applies.
+    Guest,
+    /// The owners on their side: everything received is refunded.
+    Owners,
+}
+
+impl CancelledBy {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Guest => "guest",
+            Self::Owners => "owners",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "guest" => Some(Self::Guest),
+            "owners" => Some(Self::Owners),
+            _ => None,
+        }
+    }
+}
+
+/// Last day of the free cancellation of a stay (F010).
+#[must_use]
+pub fn free_cancellation_until(rules: &HouseRules, arrival: Date) -> Date {
+    arrival - time::Duration::days(i64::from(rules.free_cancellation_days))
+}
+
+/// Refund due when a booking is cancelled on `cancelled_on` (Paris date), in cents (F010):
+/// everything received when the owners cancel; otherwise the share of the policy, early until
+/// the free cancellation day included, late after.
+#[must_use]
+pub fn refund_due(
+    rules: &HouseRules,
+    paid: u64,
+    arrival: Date,
+    cancelled_on: Date,
+    by: CancelledBy,
+) -> u64 {
+    let percent = match by {
+        CancelledBy::Owners => 100,
+        CancelledBy::Guest if cancelled_on <= free_cancellation_until(rules, arrival) => {
+            rules.early_refund_percent
+        }
+        CancelledBy::Guest => rules.late_refund_percent,
+    };
+    (paid * u64::from(percent) + 50) / 100
+}
+
+/// The cancellation policy of a stay in words, in `lang` (F010).
+#[must_use]
+pub fn cancellation_text(rules: &HouseRules, arrival: Date, lang: Lang) -> String {
+    let until = date_text(free_cancellation_until(rules, arrival), lang);
+    let share = |percent: u8| match (lang, percent) {
+        (Lang::Fr, 100) => "tout ce qui a été payé est remboursé".to_owned(),
+        (Lang::Fr, 0) => "rien n'est remboursé".to_owned(),
+        (Lang::Fr, percent) => format!("{percent} % de ce qui a été payé est remboursé"),
+        (Lang::En, 100) => "everything paid is refunded".to_owned(),
+        (Lang::En, 0) => "nothing is refunded".to_owned(),
+        (Lang::En, percent) => format!("{percent} % of what was paid is refunded"),
+    };
+    let (early, late) = (
+        share(rules.early_refund_percent),
+        share(rules.late_refund_percent),
+    );
+    match (lang, rules.early_refund_percent) {
+        (Lang::Fr, 100) => {
+            format!("Annulation gratuite jusqu'au {until} : {early}. Ensuite, {late}.")
+        }
+        (Lang::Fr, _) => format!("En cas d'annulation jusqu'au {until}, {early}. Ensuite, {late}."),
+        (Lang::En, 100) => format!("Free cancellation until {until}: {early}. After that, {late}."),
+        (Lang::En, _) => format!("If you cancel until {until}, {early}. After that, {late}."),
+    }
+}
+
 /// Public reference: `LPG-2027-0042`.
 #[must_use]
 pub fn reference(year: i32, number: u32) -> String {
@@ -383,6 +464,9 @@ mod tests {
             terms_page: Some(3),
             balance_reminder_days: 7,
             balance_reminder_interval: 3,
+            free_cancellation_days: 30,
+            early_refund_percent: 100,
+            late_refund_percent: 0,
         }
     }
 
@@ -507,6 +591,66 @@ mod tests {
             0,
             3,
             None
+        ));
+    }
+
+    #[test]
+    fn f010_s01_s03_s04_refund_follows_the_policy() {
+        let arrival = date!(2027 - 08 - 20);
+        let rules = rules();
+        assert_eq!(
+            free_cancellation_until(&rules, arrival),
+            date!(2027 - 07 - 21)
+        );
+        let refund = |on, by| refund_due(&rules, 26_000, arrival, on, by);
+        assert_eq!(refund(date!(2027 - 07 - 15), CancelledBy::Guest), 26_000);
+        assert_eq!(refund(date!(2027 - 07 - 21), CancelledBy::Guest), 26_000);
+        assert_eq!(refund(date!(2027 - 07 - 22), CancelledBy::Guest), 0);
+        assert_eq!(refund(date!(2027 - 08 - 01), CancelledBy::Owners), 26_000);
+        let half = HouseRules {
+            early_refund_percent: 50,
+            late_refund_percent: 25,
+            ..rules
+        };
+        assert_eq!(
+            refund_due(
+                &half,
+                333,
+                arrival,
+                date!(2027 - 07 - 01),
+                CancelledBy::Guest
+            ),
+            167
+        );
+        assert_eq!(
+            refund_due(
+                &half,
+                400,
+                arrival,
+                date!(2027 - 08 - 01),
+                CancelledBy::Guest
+            ),
+            100
+        );
+    }
+
+    #[test]
+    fn f010_s08_policy_in_words() {
+        let arrival = date!(2027 - 08 - 20);
+        assert_eq!(
+            cancellation_text(&rules(), arrival, Lang::Fr),
+            "Annulation gratuite jusqu'au 21 juillet 2027 : tout ce qui a été payé est remboursé. Ensuite, rien n'est remboursé."
+        );
+        assert_eq!(
+            cancellation_text(&rules(), arrival, Lang::En),
+            "Free cancellation until 21 July 2027: everything paid is refunded. After that, nothing is refunded."
+        );
+        let half = HouseRules {
+            early_refund_percent: 50,
+            ..rules()
+        };
+        assert!(cancellation_text(&half, arrival, Lang::Fr).starts_with(
+            "En cas d'annulation jusqu'au 21 juillet 2027, 50 % de ce qui a été payé est remboursé."
         ));
     }
 

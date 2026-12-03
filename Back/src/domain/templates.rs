@@ -212,6 +212,8 @@ pub enum TemplateKind {
     BalanceReminder,
     /// To the owners, when the balance is late (F008).
     BalanceLate,
+    /// To the guest, when the owners cancel the booking and tick "tell the guest" (F010).
+    BookingCancelled,
 }
 
 /// A variable a template may use, with the label of its button.
@@ -226,7 +228,7 @@ const fn var(name: &'static str, label: &'static str) -> Variable {
 }
 
 /// Variables every template may use.
-const COMMON: [Variable; 19] = [
+const COMMON: [Variable; 21] = [
     var("voyageur.prenom", "Prénom du voyageur"),
     var("voyageur.nom", "Nom du voyageur"),
     var("sejour.reference", "Référence"),
@@ -242,6 +244,8 @@ const COMMON: [Variable; 19] = [
     var("montants.solde_echeance", "Échéance du solde"),
     var("montants.taxe_sejour", "Taxe de séjour"),
     var("montants.reste_a_payer", "Reste à payer"),
+    var("montants.remboursement", "Remboursement prévu"),
+    var("regles.annulation", "Conditions d'annulation"),
     var("regles.heure_arrivee", "Arrivée à partir de"),
     var("regles.heure_depart", "Départ avant"),
     var("regles.paiement", "Comment payer"),
@@ -257,12 +261,13 @@ const OWNERS_ONLY: [Variable; 4] = [
 ];
 
 impl TemplateKind {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::BookingConfirmed,
         Self::NewBooking,
         Self::DepositLate,
         Self::BalanceReminder,
         Self::BalanceLate,
+        Self::BookingCancelled,
     ];
 
     /// Stored name.
@@ -274,6 +279,7 @@ impl TemplateKind {
             Self::DepositLate => "deposit_late",
             Self::BalanceReminder => "balance_reminder",
             Self::BalanceLate => "balance_late",
+            Self::BookingCancelled => "cancellation",
         }
     }
 
@@ -285,7 +291,9 @@ impl TemplateKind {
     #[must_use]
     pub fn recipient(self) -> Recipient {
         match self {
-            Self::BookingConfirmed | Self::BalanceReminder => Recipient::Guest,
+            Self::BookingConfirmed | Self::BalanceReminder | Self::BookingCancelled => {
+                Recipient::Guest
+            }
             Self::NewBooking | Self::DepositLate | Self::BalanceLate => Recipient::Owners,
         }
     }

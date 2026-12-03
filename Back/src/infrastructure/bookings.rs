@@ -7,14 +7,14 @@ use sqlx::{FromRow, MySqlPool};
 use time::{Date, OffsetDateTime, PrimitiveDateTime, UtcOffset};
 
 use crate::application::bookings::{
-    Booking, BookingAttempts, BookingEvent, BookingFilter, BookingRepository, Compose,
-    CreateOutcome, Document, NewBooking, NewEvent, NewPayment, Payment, PaymentInfo,
+    Booking, BookingAttempts, BookingEvent, BookingFilter, BookingRepository, Cancellation,
+    Compose, CreateOutcome, Document, NewBooking, NewEvent, NewPayment, Payment, PaymentInfo,
     PaymentInfoRepository, TermsPage, TermsPages,
 };
 use crate::application::calendar::{CottageId, Stay, StayCalendar};
 use crate::application::health::BoxFuture;
 use crate::application::messaging::QueuedMessage;
-use crate::domain::booking::{BookingStatus, Guest, PaymentMode, reference};
+use crate::domain::booking::{BookingStatus, CancelledBy, Guest, PaymentMode, reference};
 use crate::domain::calendar::DateRange;
 use crate::domain::page::{Lang, Localized};
 use crate::infrastructure::messaging::{booking_messages, insert_message};
@@ -83,6 +83,9 @@ struct BookingRow {
     balance_due: Option<Date>,
     balance_reminded_on: Option<Date>,
     balance_late_alert_sent_at: Option<PrimitiveDateTime>,
+    cancelled_by: Option<String>,
+    refund_due: Option<u64>,
+    refunded_total: u64,
 }
 
 impl TryFrom<BookingRow> for Booking {
@@ -125,6 +128,9 @@ impl TryFrom<BookingRow> for Booking {
             balance_late_alert_sent_at: row
                 .balance_late_alert_sent_at
                 .map(PrimitiveDateTime::assume_utc),
+            cancelled_by: row.cancelled_by.as_deref().and_then(CancelledBy::parse),
+            refund_due: row.refund_due,
+            refunded_total: row.refunded_total,
         })
     }
 }
@@ -135,6 +141,7 @@ fn bookings(rows: Vec<BookingRow>) -> anyhow::Result<Vec<Booking>> {
 
 #[derive(FromRow)]
 struct PaymentRow {
+    kind: String,
     amount: u64,
     paid_on: Date,
     method: String,
@@ -247,6 +254,9 @@ fn created_booking(booking: &NewBooking, id: u64, reference: String) -> Booking 
         balance_due: booking.conditions.balance_due,
         balance_reminded_on: None,
         balance_late_alert_sent_at: None,
+        cancelled_by: None,
+        refund_due: None,
+        refunded_total: 0,
     }
 }
 
@@ -332,7 +342,8 @@ impl BookingRepository for MariaDbBookings {
                  adults, children, first_name, last_name, email, phone, street, postcode, town, \
                  country, arrival_time, message, conditions, paid_total, created_at, \
                  cancelled_at, cancel_reason, deposit_alert_sent_at, balance_due, \
-                 balance_reminded_on, balance_late_alert_sent_at FROM bookings WHERE id = ?",
+                 balance_reminded_on, balance_late_alert_sent_at, cancelled_by, refund_due, \
+                 refunded_total FROM bookings WHERE id = ?",
             )
             .bind(id)
             .fetch_optional(&self.pool)
@@ -350,7 +361,8 @@ impl BookingRepository for MariaDbBookings {
                  adults, children, first_name, last_name, email, phone, street, postcode, town, \
                  country, arrival_time, message, conditions, paid_total, created_at, \
                  cancelled_at, cancel_reason, deposit_alert_sent_at, balance_due, \
-                 balance_reminded_on, balance_late_alert_sent_at FROM bookings \
+                 balance_reminded_on, balance_late_alert_sent_at, cancelled_by, refund_due, \
+                 refunded_total FROM bookings \
                  WHERE token = ?",
             )
             .bind(token)
@@ -375,7 +387,8 @@ impl BookingRepository for MariaDbBookings {
                  adults, children, first_name, last_name, email, phone, street, postcode, town, \
                  country, arrival_time, message, conditions, paid_total, created_at, \
                  cancelled_at, cancel_reason, deposit_alert_sent_at, balance_due, \
-                 balance_reminded_on, balance_late_alert_sent_at FROM bookings \
+                 balance_reminded_on, balance_late_alert_sent_at, cancelled_by, refund_due, \
+                 refunded_total FROM bookings \
                  WHERE cottage_id = ? AND (? IS NULL OR status = ?) \
                  AND (? IS NULL OR departure > ?) AND (? IS NULL OR arrival < ?) \
                  ORDER BY departure < ? ASC, \
@@ -400,7 +413,8 @@ impl BookingRepository for MariaDbBookings {
     fn payments(&self, id: u64) -> BoxFuture<'_, anyhow::Result<Vec<Payment>>> {
         Box::pin(async move {
             let rows: Vec<PaymentRow> = sqlx::query_as(
-                "SELECT p.amount, p.paid_on, p.method, p.note, u.email AS author, p.created_at \
+                "SELECT p.kind, p.amount, p.paid_on, p.method, p.note, u.email AS author, \
+                 p.created_at \
                  FROM booking_payments p LEFT JOIN users u ON u.id = p.author_id \
                  WHERE p.booking_id = ? ORDER BY p.paid_on, p.id",
             )
@@ -411,6 +425,7 @@ impl BookingRepository for MariaDbBookings {
             Ok(rows
                 .into_iter()
                 .map(|row| Payment {
+                    refund: row.kind == "refund",
                     amount: row.amount,
                     paid_on: row.paid_on,
                     method: row.method,
@@ -500,7 +515,47 @@ impl BookingRepository for MariaDbBookings {
     fn cancel<'a>(
         &'a self,
         id: u64,
-        reason: &'a str,
+        cancellation: &'a Cancellation,
+        event: &'a NewEvent,
+        messages: &'a [crate::domain::messaging::OutgoingMessage],
+    ) -> BoxFuture<'a, anyhow::Result<bool>> {
+        Box::pin(async move {
+            let mut tx = self
+                .pool
+                .begin()
+                .await
+                .context("cannot start a transaction")?;
+            let updated = sqlx::query(
+                "UPDATE bookings SET status = 'annulee', cancelled_at = ?, cancel_reason = ?, \
+                 cancelled_by = ?, refund_due = ? WHERE id = ? AND status <> 'annulee'",
+            )
+            .bind(to_db(event.at))
+            .bind(&cancellation.reason)
+            .bind(cancellation.by.as_str())
+            .bind(cancellation.refund_due)
+            .bind(id)
+            .execute(&mut *tx)
+            .await
+            .context("cannot cancel the booking")?;
+            if updated.rows_affected() != 1 {
+                return Ok(false);
+            }
+            insert_event(&mut *tx, id, event).await?;
+            for message in messages {
+                insert_message(&mut *tx, message, event.at, Some(id)).await?;
+            }
+            tx.commit()
+                .await
+                .context("cannot commit the cancellation")?;
+            Ok(true)
+        })
+    }
+
+    fn add_refund<'a>(
+        &'a self,
+        id: u64,
+        refund: &'a NewPayment,
+        refunded_before: u64,
         event: &'a NewEvent,
     ) -> BoxFuture<'a, anyhow::Result<bool>> {
         Box::pin(async move {
@@ -510,22 +565,36 @@ impl BookingRepository for MariaDbBookings {
                 .await
                 .context("cannot start a transaction")?;
             let updated = sqlx::query(
-                "UPDATE bookings SET status = 'annulee', cancelled_at = ?, cancel_reason = ? \
-                 WHERE id = ? AND status <> 'annulee'",
+                "UPDATE bookings SET refunded_total = refunded_total + ? \
+                 WHERE id = ? AND refunded_total = ? AND refunded_total + ? <= paid_total",
             )
-            .bind(to_db(event.at))
-            .bind(reason)
+            .bind(refund.amount)
             .bind(id)
+            .bind(refunded_before)
+            .bind(refund.amount)
             .execute(&mut *tx)
             .await
-            .context("cannot cancel the booking")?;
+            .context("cannot record the refund")?;
             if updated.rows_affected() != 1 {
                 return Ok(false);
             }
+            sqlx::query(
+                "INSERT INTO booking_payments \
+                 (booking_id, kind, amount, paid_on, method, note, author_id, created_at) \
+                 VALUES (?, 'refund', ?, ?, ?, ?, ?, ?)",
+            )
+            .bind(id)
+            .bind(refund.amount)
+            .bind(refund.paid_on)
+            .bind(&refund.method)
+            .bind(&refund.note)
+            .bind(refund.author.0)
+            .bind(to_db(refund.created_at))
+            .execute(&mut *tx)
+            .await
+            .context("cannot record the refund")?;
             insert_event(&mut *tx, id, event).await?;
-            tx.commit()
-                .await
-                .context("cannot commit the cancellation")?;
+            tx.commit().await.context("cannot commit the refund")?;
             Ok(true)
         })
     }
@@ -580,7 +649,8 @@ impl BookingRepository for MariaDbBookings {
                  adults, children, first_name, last_name, email, phone, street, postcode, town, \
                  country, arrival_time, message, conditions, paid_total, created_at, \
                  cancelled_at, cancel_reason, deposit_alert_sent_at, balance_due, \
-                 balance_reminded_on, balance_late_alert_sent_at FROM bookings \
+                 balance_reminded_on, balance_late_alert_sent_at, cancelled_by, refund_due, \
+                 refunded_total FROM bookings \
                  WHERE cottage_id = ? AND status = 'confirmee' AND paid_total < deposit \
                  AND deposit_alert_sent_at IS NULL ORDER BY created_at",
             )
@@ -604,7 +674,8 @@ impl BookingRepository for MariaDbBookings {
                  adults, children, first_name, last_name, email, phone, street, postcode, town, \
                  country, arrival_time, message, conditions, paid_total, created_at, \
                  cancelled_at, cancel_reason, deposit_alert_sent_at, balance_due, \
-                 balance_reminded_on, balance_late_alert_sent_at FROM bookings \
+                 balance_reminded_on, balance_late_alert_sent_at, cancelled_by, refund_due, \
+                 refunded_total FROM bookings \
                  WHERE cottage_id = ? AND status IN ('confirmee', 'acompte_recu', 'soldee') \
                  AND departure >= ? AND arrival <= ? ORDER BY arrival",
             )
@@ -668,7 +739,8 @@ impl BookingRepository for MariaDbBookings {
                  adults, children, first_name, last_name, email, phone, street, postcode, town, \
                  country, arrival_time, message, conditions, paid_total, created_at, \
                  cancelled_at, cancel_reason, deposit_alert_sent_at, balance_due, \
-                 balance_reminded_on, balance_late_alert_sent_at FROM bookings \
+                 balance_reminded_on, balance_late_alert_sent_at, cancelled_by, refund_due, \
+                 refunded_total FROM bookings \
                  WHERE cottage_id = ? AND status IN ('confirmee', 'acompte_recu') \
                  AND balance_due IS NOT NULL AND paid_total < stay_total ORDER BY arrival",
             )

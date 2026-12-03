@@ -19,7 +19,7 @@ use crate::application::bookings::{
     MAX_DOCUMENT_BYTES, PaymentInfo, PaymentInput,
 };
 use crate::application::messaging::QueuedMessage;
-use crate::domain::booking::{BookingStatus, Guest};
+use crate::domain::booking::{BookingStatus, CancelledBy, Guest, cancellation_text};
 use crate::domain::house_rules::arrival_slots;
 use crate::domain::messaging::Content;
 use crate::domain::page::{Lang, Localized};
@@ -49,6 +49,8 @@ pub fn admin_routes() -> Router<AppState> {
         .route("/{id}", get(detail))
         .route("/{id}/payments", post(record_payment))
         .route("/{id}/cancel", post(cancel))
+        .route("/{id}/cancellation", get(cancellation_preview))
+        .route("/{id}/refunds", post(record_refund))
         .route("/{id}/guest", put(update_guest))
         .route("/{id}/balance-due", put(grant_more_time))
         .route("/{id}/manual/{code}", get(manual_draft).post(send_manual))
@@ -108,6 +110,9 @@ fn time_text(at: time::OffsetDateTime) -> String {
 pub struct LangQuery {
     #[serde(default = "french")]
     lang: Lang,
+    /// Arrival of the stay, for its cancellation policy (F010).
+    #[serde(default)]
+    arrival: Option<Date>,
 }
 
 fn french() -> Lang {
@@ -136,10 +141,13 @@ pub struct InfoResponse {
     /// A bank details document is attached to the confirmation email.
     document: bool,
     terms: Option<TermsResponse>,
+    /// Cancellation policy of a stay arriving on the asked date (F010).
+    cancellation_policy: Option<String>,
 }
 
-fn info_response(info: BookingInfo, lang: Lang) -> InfoResponse {
+fn info_response(info: BookingInfo, lang: Lang, arrival: Option<Date>) -> InfoResponse {
     InfoResponse {
+        cancellation_policy: arrival.map(|arrival| cancellation_text(&info.rules, arrival, lang)),
         open: info.open,
         capacity: info.rules.capacity,
         pets_allowed: info.rules.pets_allowed,
@@ -163,6 +171,7 @@ async fn info(
     Ok(Json(info_response(
         state.bookings.info().await?,
         query.lang,
+        query.arrival,
     )))
 }
 
@@ -308,6 +317,8 @@ pub struct TrackResponse {
     amounts: AmountsResponse,
     /// Payment instructions copied on the booking, sanitised HTML.
     instructions: String,
+    /// Cancellation policy of the booking, in its language (F010).
+    cancellation_policy: String,
 }
 
 async fn track(
@@ -334,6 +345,7 @@ async fn track(
         pets_allowed: rules.pets_allowed,
         amounts: amounts(&booking, lang),
         instructions: booking.conditions.payment_instructions.get(lang).to_owned(),
+        cancellation_policy: cancellation_text(rules, booking.arrival, lang),
     }))
 }
 
@@ -437,6 +449,8 @@ async fn list(
 
 #[derive(Debug, Serialize)]
 pub struct PaymentResponse {
+    /// `payment` received or `refund` made (F010).
+    kind: &'static str,
     amount: u64,
     paid_on: Date,
     method: String,
@@ -503,6 +517,12 @@ pub struct DetailResponse {
     cancelled_at: Option<String>,
     cancel_reason: Option<String>,
     deposit_alert_sent_at: Option<String>,
+    /// `guest` or `owners` (F010).
+    cancelled_by: Option<&'static str>,
+    refund_due: Option<u64>,
+    refunded: u64,
+    /// The cancellation policy copied on the booking, in French.
+    cancellation_policy: String,
     payments: Vec<PaymentResponse>,
     events: Vec<EventResponse>,
     messages: Vec<MessageResponse>,
@@ -556,9 +576,14 @@ async fn detail(
         cancelled_at: booking.cancelled_at.map(time_text),
         cancel_reason: booking.cancel_reason.clone(),
         deposit_alert_sent_at: booking.deposit_alert_sent_at.map(time_text),
+        cancelled_by: booking.cancelled_by.map(CancelledBy::as_str),
+        refund_due: booking.refund_due,
+        refunded: booking.refunded_total,
+        cancellation_policy: cancellation_text(&conditions.rules, booking.arrival, Lang::Fr),
         payments: payments
             .into_iter()
             .map(|payment| PaymentResponse {
+                kind: if payment.refund { "refund" } else { "payment" },
                 amount: payment.amount,
                 paid_on: payment.paid_on,
                 method: payment.method,
@@ -623,6 +648,25 @@ async fn record_payment(
 #[serde(deny_unknown_fields)]
 pub struct CancelRequest {
     reason: String,
+    /// `guest` (at the guest's request, the policy applies) or `owners` (F010).
+    #[serde(default = "by_guest")]
+    by: String,
+    /// Send the "Annulation" template to the guest (F010).
+    #[serde(default = "yes")]
+    notify_guest: bool,
+}
+
+fn by_guest() -> String {
+    "guest".to_owned()
+}
+
+fn yes() -> bool {
+    true
+}
+
+fn cancelled_by(value: &str) -> Result<CancelledBy, ApiError> {
+    CancelledBy::parse(value)
+        .ok_or_else(|| ApiError::BadRequest(format!("annulé par : guest ou owners, pas {value}")))
 }
 
 async fn cancel(
@@ -634,9 +678,76 @@ async fn cancel(
     let Json(request) = body.map_err(|rejection| bad_json(&rejection))?;
     state
         .bookings
-        .cancel(id, &request.reason, user.0.id)
+        .cancel(
+            id,
+            &request.reason,
+            cancelled_by(&request.by)?,
+            request.notify_guest,
+            user.0.id,
+        )
         .await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PreviewQuery {
+    #[serde(default = "by_guest")]
+    by: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct CancellationResponse {
+    paid: u64,
+    refund_due: u64,
+    free_until: Date,
+    policy: String,
+}
+
+async fn cancellation_preview(
+    _user: AdminUser,
+    State(state): State<AppState>,
+    Path(id): Path<u64>,
+    query: Result<Query<PreviewQuery>, QueryRejection>,
+) -> Result<Json<CancellationResponse>, ApiError> {
+    let Query(query) = query.map_err(|rejection| ApiError::BadRequest(rejection.body_text()))?;
+    let preview = state
+        .bookings
+        .cancellation_preview(id, cancelled_by(&query.by)?)
+        .await?;
+    Ok(Json(CancellationResponse {
+        paid: preview.paid,
+        refund_due: preview.refund_due,
+        free_until: preview.free_until,
+        policy: preview.policy,
+    }))
+}
+
+#[derive(Debug, Serialize)]
+pub struct RefundedResponse {
+    refunded: u64,
+}
+
+async fn record_refund(
+    user: AdminUser,
+    State(state): State<AppState>,
+    Path(id): Path<u64>,
+    body: Result<Json<PaymentRequest>, JsonRejection>,
+) -> Result<Json<RefundedResponse>, ApiError> {
+    let Json(request) = body.map_err(|rejection| bad_json(&rejection))?;
+    let refunded = state
+        .bookings
+        .record_refund(
+            id,
+            PaymentInput {
+                amount: request.amount,
+                paid_on: request.paid_on,
+                method: request.method,
+                note: request.note,
+            },
+            user.0.id,
+        )
+        .await?;
+    Ok(Json(RefundedResponse { refunded }))
 }
 
 #[derive(Debug, Deserialize)]
