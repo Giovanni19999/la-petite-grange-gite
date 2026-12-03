@@ -125,9 +125,57 @@ describe('F007 bookings screens', () => {
       document: null,
       provider: 'none',
     });
+    http.expectOne('/api/admin/templates').flush([
+      {
+        code: 'good_stay',
+        name: 'Bon séjour',
+        recipient: 'guest',
+        moment: { kind: 'manual', days: 0, time: 0 },
+        active: true,
+        system: true,
+        variables: [],
+        texts: [],
+      },
+    ]);
     http.expectOne('/api/admin/bookings/1').flush(detail);
     await settle();
   }
+
+  it('F016-S06 sends "Bon séjour" by hand after editing it, again only after confirmation', async () => {
+    await openDetail();
+    button('Préparer').click();
+    await settle();
+    http.expectOne('/api/admin/bookings/1/manual/good_stay').flush({
+      name: 'Bon séjour',
+      email: { subject: 'Bon séjour !', body: '<p>Bonjour Léa</p>' },
+      sms: 'Bonjour Léa, bon séjour !',
+      already_sent: true,
+    });
+    await settle();
+    expect(page().querySelector('[data-testid="manual"]')!.textContent).toContain(
+      'a déjà été envoyé',
+    );
+    const sms = page().querySelector<HTMLTextAreaElement>('[name="manualSms"]')!;
+    sms.value = 'Bienvenue Léa !';
+    sms.dispatchEvent(new Event('input'));
+    page().querySelector<HTMLInputElement>('[name="withEmail"]')!.click();
+    await settle();
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    button('Envoyer').click();
+    await settle();
+    expect(confirm).toHaveBeenCalled();
+    const request = http.expectOne('/api/admin/bookings/1/manual/good_stay');
+    expect(request.request.method).toBe('POST');
+    expect(request.request.body).toEqual({ email: null, sms: 'Bienvenue Léa !', again: true });
+    request.flush(null, { status: 204, statusText: 'No Content' });
+    await settle();
+    http.expectOne('/api/admin/bookings/1').flush(DETAIL);
+    await settle();
+    expect(page().querySelector('[data-testid="manual"]')!.textContent).toContain(
+      "Message mis en file d'envoi.",
+    );
+    confirm.mockRestore();
+  });
 
   it('lists the bookings with their payment state', async () => {
     await harness.navigateByUrl('/admin/reservations');
