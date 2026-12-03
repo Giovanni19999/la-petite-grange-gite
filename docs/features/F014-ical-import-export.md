@@ -1,7 +1,7 @@
 ---
 id: F014
 title: "iCal import / export with Airbnb and Booking"
-status: frozen
+status: implemented
 version: 2
 adr: [ADR-0007, ADR-0010, ADR-0019, ADR-0020, ADR-0022]
 ---
@@ -94,7 +94,15 @@ Feature: iCal import / export
 
 | Scenario | Test |
 |---|---|
-| F014-S01 → S08 | to be filled in when implemented |
+| F014-S01 | `Back/src/domain/ical.rs::tests::f014_s01_*`, `Back/tests/ical.rs::f014_s01_s02_s03_*`, `Front/src/app/features/admin/ical/ical.page.spec.ts` |
+| F014-S02 | `Back/tests/ical.rs::f014_s01_s02_s03_*` |
+| F014-S03 | `Back/tests/ical.rs::f014_s01_s02_s03_*` |
+| F014-S04 | `Back/src/domain/ical.rs::tests::f014_s04_*`, `Back/tests/ical.rs::f014_s04_s05_*` |
+| F014-S05 | `Back/tests/ical.rs::f014_s04_s05_*` |
+| F014-S06 | `Back/tests/ical.rs::f014_s06_*`, `Front/src/app/features/admin/ical/ical.page.spec.ts` |
+| F014-S07 | `Back/src/domain/ical.rs::tests::f014_s07_*`, `Back/tests/ical.rs::f014_s07_*`, `Front/src/app/features/admin/ical/ical.page.spec.ts` |
+| F014-S08 | `Back/tests/ical.rs::f014_s08_*` |
+| Admin only, checked values | `Back/tests/ical.rs::f014_screen_is_admin_only_and_checks_its_values` |
 
 ## Changelog
 
