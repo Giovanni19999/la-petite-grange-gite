@@ -8,6 +8,7 @@ pub mod calendar;
 pub mod error;
 pub mod health;
 pub mod house_rules;
+pub mod ical;
 pub mod media;
 pub mod messaging;
 pub mod offers;
@@ -40,6 +41,8 @@ pub fn router(state: AppState) -> Router {
         .nest("/api/admin/bookings", bookings::admin_routes())
         .nest("/api/admin/payment-info", bookings::payment_routes())
         .nest("/api/admin/templates", bookings::template_routes())
+        .nest("/api/admin/ical", ical::admin_routes())
+        .merge(ical::public_routes())
         .merge(bookings::public_routes())
         .merge(quote::public_routes());
     // Development only: in production Caddy serves the media files (ADR-0017).

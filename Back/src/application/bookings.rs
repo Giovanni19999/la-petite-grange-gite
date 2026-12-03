@@ -17,6 +17,7 @@ use crate::application::auth::Clock;
 use crate::application::calendar::{CottageId, CottageRepository};
 use crate::application::health::BoxFuture;
 use crate::application::house_rules::HouseRulesService;
+use crate::application::ical::IcalService;
 use crate::application::messaging::{DocumentStore, MessagingService, QueuedMessage};
 use crate::application::quote::{QuoteError, QuoteResult, QuoteService};
 use crate::application::templates::{Layout, StoredTemplate, TemplatesService, content, pick};
@@ -321,6 +322,8 @@ pub struct BookingServices {
     pub rules: Arc<HouseRulesService>,
     pub messaging: Arc<MessagingService>,
     pub templates: Arc<TemplatesService>,
+    /// Reads the platforms' calendars just before a booking (F014).
+    pub ical: Arc<IcalService>,
 }
 
 impl fmt::Debug for BookingPorts {
@@ -534,6 +537,9 @@ impl BookingService {
             )));
         }
 
+        // F014: the platforms' latest stays, read again; a platform that cannot be read does
+        // not stop the booking (the owners are told).
+        let unchecked = self.services.ical.refresh_before_booking().await;
         let (guest, quoted, message) = self.checked(&request, &rules).await?;
         let payment = self.ports.payment_info.load(cottage.id).await?;
         let conditions = conditions_of(
@@ -599,12 +605,47 @@ impl BookingService {
         match self.ports.bookings.create(&booking, &compose).await? {
             CreateOutcome::Created(created) => {
                 tracing::info!(booking = created.id, "direct booking created");
+                self.tell_unchecked(&created, &unchecked, &settings).await;
                 Ok(BookingCreated {
                     reference: created.reference,
                     token: created.token,
                 })
             }
             CreateOutcome::Unavailable => Err(BookingError::Unavailable),
+        }
+    }
+
+    /// Tells the owners which platforms could not be read before a booking (F014).
+    async fn tell_unchecked(
+        &self,
+        booking: &Booking,
+        platforms: &[String],
+        settings: &MessagingSettings,
+    ) {
+        if platforms.is_empty() {
+            return;
+        }
+        let names = platforms.join(", ");
+        for to in &settings.owner_emails {
+            let message = OutgoingMessage {
+                key: format!("booking:{}:unchecked:{to}", booking.id),
+                recipient: to.clone(),
+                content: Content::Email {
+                    subject: format!("Vérifiez {names} pour la réservation {}", booking.reference),
+                    text: format!(
+                        "Le calendrier de {names} n'a pas pu être lu juste avant la réservation {}                          (du {} au {}). Vérifiez sur {names} que ces dates sont libres et bloquez-les : {}",
+                        booking.reference,
+                        date_text(booking.arrival, Lang::Fr),
+                        date_text(booking.departure, Lang::Fr),
+                        self.admin_link(booking)
+                    ),
+                    html: None,
+                    attachments: Vec::new(),
+                },
+            };
+            if let Err(error) = self.services.messaging.queue(&message).await {
+                tracing::error!(%error, "cannot tell the owners about an unchecked platform");
+            }
         }
     }
 

@@ -5,6 +5,7 @@ pub mod bookings;
 pub mod calendar;
 pub mod documents;
 pub mod house_rules;
+pub mod ical;
 pub mod images;
 pub mod mariadb;
 pub mod media;
