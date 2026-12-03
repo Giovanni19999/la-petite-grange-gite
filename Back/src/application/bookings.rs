@@ -23,8 +23,9 @@ use crate::application::quote::{QuoteError, QuoteResult, QuoteService};
 use crate::application::templates::{Layout, StoredTemplate, TemplatesService, content, pick};
 use crate::domain::auth::UserId;
 use crate::domain::booking::{
-    BookedOption, BookingRuleError, BookingStatus, Conditions, Guest, MAX_MESSAGE, MAX_NOTE,
-    PaymentMode, TermsAcceptance, balance_reminder_due, date_text, money_text, valid_arrival_time,
+    BookedOption, BookingRuleError, BookingStatus, CancelledBy, Conditions, Guest, MAX_MESSAGE,
+    MAX_NOTE, PaymentMode, TermsAcceptance, balance_reminder_due, cancellation_text, date_text,
+    free_cancellation_until, money_text, refund_due, valid_arrival_time,
 };
 use crate::domain::calendar::paris_date;
 use crate::domain::house_rules::{HouseRules, clock_time};
@@ -68,6 +69,12 @@ pub struct Booking {
     /// Day of the last balance reminder (F008).
     pub balance_reminded_on: Option<Date>,
     pub balance_late_alert_sent_at: Option<OffsetDateTime>,
+    /// Who cancelled it (F010).
+    pub cancelled_by: Option<CancelledBy>,
+    /// Refund due computed at the cancellation (F010).
+    pub refund_due: Option<u64>,
+    /// Refunds recorded by the owners (F010).
+    pub refunded_total: u64,
 }
 
 impl Booking {
@@ -116,6 +123,8 @@ pub struct NewEvent {
 /// A payment recorded by the owners.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Payment {
+    /// A refund to the guest (F010) rather than a payment received.
+    pub refund: bool,
     pub amount: u64,
     pub paid_on: Date,
     pub method: String,
@@ -133,6 +142,23 @@ pub struct NewPayment {
     pub note: String,
     pub author: UserId,
     pub created_at: OffsetDateTime,
+}
+
+/// A cancellation decided by the owners (F010).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cancellation {
+    pub reason: String,
+    pub by: CancelledBy,
+    pub refund_due: u64,
+}
+
+/// What the owners see before confirming a cancellation (F010).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CancellationPreview {
+    pub paid: u64,
+    pub refund_due: u64,
+    pub free_until: Date,
+    pub policy: String,
 }
 
 /// What became of a booking attempt.
@@ -188,11 +214,21 @@ pub trait BookingRepository: Send + Sync {
         status: BookingStatus,
         event: &'a NewEvent,
     ) -> BoxFuture<'a, anyhow::Result<bool>>;
-    /// False if the booking is already cancelled.
+    /// Cancels the booking with the refund due and queues `messages`; false if it is already
+    /// cancelled.
     fn cancel<'a>(
         &'a self,
         id: u64,
-        reason: &'a str,
+        cancellation: &'a Cancellation,
+        event: &'a NewEvent,
+        messages: &'a [OutgoingMessage],
+    ) -> BoxFuture<'a, anyhow::Result<bool>>;
+    /// Records a refund if the refunded total is still `refunded_before`; false otherwise.
+    fn add_refund<'a>(
+        &'a self,
+        id: u64,
+        refund: &'a NewPayment,
+        refunded_before: u64,
         event: &'a NewEvent,
     ) -> BoxFuture<'a, anyhow::Result<bool>>;
     /// Replaces the guest's details and arrival time, records the event, queues `messages`.
@@ -859,6 +895,14 @@ impl BookingService {
                 money(conditions.stay_total.saturating_sub(booking.paid_total)),
             ),
             (
+                "montants.remboursement",
+                money(booking.refund_due.unwrap_or(0)),
+            ),
+            (
+                "regles.annulation",
+                cancellation_text(&conditions.rules, booking.arrival, lang),
+            ),
+            (
                 "regles.heure_arrivee",
                 clock_time(conditions.rules.arrival_from),
             ),
@@ -1082,29 +1126,181 @@ impl BookingService {
     /// # Errors
     ///
     /// Unknown or already cancelled booking, missing reason, infrastructure.
-    pub async fn cancel(&self, id: u64, reason: &str, author: UserId) -> Result<(), BookingError> {
+    pub async fn cancel(
+        &self,
+        id: u64,
+        reason: &str,
+        by: CancelledBy,
+        notify_guest: bool,
+        author: UserId,
+    ) -> Result<(), BookingError> {
         let reason = reason.trim();
         if reason.is_empty() || reason.chars().count() > MAX_NOTE {
             return Err(BookingRuleError::CancelReason.into());
         }
-        self.find(id).await?;
+        let mut booking = self.find(id).await?;
+        if booking.status == BookingStatus::Cancelled {
+            return Err(BookingRuleError::Cancelled.into());
+        }
+        let now = self.ports.clock.now();
+        let refund = refund_due(
+            &booking.conditions.rules,
+            booking.paid_total,
+            booking.arrival,
+            paris_date(now),
+            by,
+        );
+        booking.refund_due = Some(refund);
+        let messages = if notify_guest {
+            let cottage = self.ports.cottages.default_cottage().await?;
+            let settings = self.services.messaging.settings().await?;
+            let templates = self.services.templates.list().await?;
+            let layout = Layout {
+                cottage: cottage.name,
+                site_url: self.settings.site_url.clone(),
+            };
+            self.compose(
+                &booking,
+                TemplateKind::BookingCancelled,
+                &templates,
+                &settings,
+                &layout,
+            )?
+        } else {
+            Vec::new()
+        };
+        let who = match by {
+            CancelledBy::Guest => "à la demande du voyageur",
+            CancelledBy::Owners => "par les propriétaires",
+        };
+        let told = if notify_guest {
+            "voyageur prévenu"
+        } else {
+            "voyageur non prévenu"
+        };
         let cancelled = self
             .ports
             .bookings
             .cancel(
                 id,
-                reason,
-                &NewEvent {
-                    description: format!("Réservation annulée : {reason}"),
-                    author: Some(author),
-                    at: self.ports.clock.now(),
+                &Cancellation {
+                    reason: reason.to_owned(),
+                    by,
+                    refund_due: refund,
                 },
+                &NewEvent {
+                    description: format!(
+                        "Réservation annulée {who} : {reason} (remboursement dû : {}, {told})",
+                        money_text(refund, Lang::Fr)
+                    ),
+                    author: Some(author),
+                    at: now,
+                },
+                &messages,
             )
             .await?;
         if cancelled {
             Ok(())
         } else {
             Err(BookingRuleError::Cancelled.into())
+        }
+    }
+
+    /// The refund that a cancellation today would give (F010).
+    ///
+    /// # Errors
+    ///
+    /// Unknown booking, infrastructure.
+    pub async fn cancellation_preview(
+        &self,
+        id: u64,
+        by: CancelledBy,
+    ) -> Result<CancellationPreview, BookingError> {
+        let booking = self.find(id).await?;
+        let rules = &booking.conditions.rules;
+        Ok(CancellationPreview {
+            paid: booking.paid_total,
+            refund_due: refund_due(
+                rules,
+                booking.paid_total,
+                booking.arrival,
+                paris_date(self.ports.clock.now()),
+                by,
+            ),
+            free_until: free_cancellation_until(rules, booking.arrival),
+            policy: cancellation_text(rules, booking.arrival, Lang::Fr),
+        })
+    }
+
+    /// The owners record a refund made to the guest (F010): never more than what was received.
+    ///
+    /// # Errors
+    ///
+    /// Unknown booking, invalid refund, concurrent change, infrastructure.
+    pub async fn record_refund(
+        &self,
+        id: u64,
+        input: PaymentInput,
+        author: UserId,
+    ) -> Result<u64, BookingError> {
+        let booking = self.find(id).await?;
+        let note = input.note.trim().to_owned();
+        let method = input.method.trim().to_owned();
+        let mut errors = Vec::new();
+        if input.amount == 0 {
+            errors.push(BookingRuleError::AmountZero.to_string());
+        }
+        if booking.refunded_total + input.amount > booking.paid_total {
+            errors.push(format!(
+                "remboursement : au plus {} (ce qui a été reçu et pas encore remboursé)",
+                money_text(booking.paid_total - booking.refunded_total, Lang::Fr)
+            ));
+        }
+        if method.is_empty() || method.chars().count() > 100 {
+            errors.push("indiquez comment le remboursement a été fait".to_owned());
+        }
+        if note.chars().count() > MAX_NOTE {
+            errors.push(BookingRuleError::NoteTooLong.to_string());
+        }
+        if !errors.is_empty() {
+            return Err(BookingError::Invalid(errors));
+        }
+        let now = self.ports.clock.now();
+        let gesture = booking
+            .refund_due
+            .is_none_or(|due| booking.refunded_total + input.amount > due);
+        let description = format!(
+            "Remboursement fait : {} par {} le {}{}",
+            money_text(input.amount, Lang::Fr),
+            method,
+            date_text(input.paid_on, Lang::Fr),
+            if gesture { " (geste commercial)" } else { "" }
+        );
+        let recorded = self
+            .ports
+            .bookings
+            .add_refund(
+                id,
+                &NewPayment {
+                    amount: input.amount,
+                    paid_on: input.paid_on,
+                    method,
+                    note,
+                    author,
+                    created_at: now,
+                },
+                booking.refunded_total,
+                &NewEvent {
+                    description,
+                    author: Some(author),
+                    at: now,
+                },
+            )
+            .await?;
+        if recorded {
+            Ok(booking.refunded_total + input.amount)
+        } else {
+            Err(BookingError::Changed)
         }
     }
 

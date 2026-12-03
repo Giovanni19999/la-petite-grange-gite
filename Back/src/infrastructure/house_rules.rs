@@ -50,6 +50,9 @@ struct RulesRow {
     terms_page_id: Option<u64>,
     balance_reminder_days: u16,
     balance_reminder_interval: u16,
+    free_cancellation_days: u16,
+    early_refund_percent: u8,
+    late_refund_percent: u8,
 }
 
 impl TryFrom<RulesRow> for HouseRules {
@@ -88,6 +91,9 @@ impl TryFrom<RulesRow> for HouseRules {
             terms_page: row.terms_page_id,
             balance_reminder_days: row.balance_reminder_days,
             balance_reminder_interval: row.balance_reminder_interval,
+            free_cancellation_days: row.free_cancellation_days,
+            early_refund_percent: row.early_refund_percent,
+            late_refund_percent: row.late_refund_percent,
         })
     }
 }
@@ -120,7 +126,8 @@ impl HouseRulesRepository for MariaDbHouseRules {
                  deposit_fixed, balance_days, tourist_tax_per_adult_night, \
                  tourist_tax_additional_bp, tourist_tax_exempt_under, arrival_from, \
                  departure_before, pets_allowed, deposit_alert_days, terms_page_id, \
-                 balance_reminder_days, balance_reminder_interval \
+                 balance_reminder_days, balance_reminder_interval, free_cancellation_days, \
+                 early_refund_percent, late_refund_percent \
                  FROM booking_rules WHERE cottage_id = ?",
             )
             .bind(cottage.0)
@@ -156,7 +163,9 @@ impl HouseRulesRepository for MariaDbHouseRules {
                  tourist_tax_per_adult_night = ?, tourist_tax_additional_bp = ?, \
                  tourist_tax_exempt_under = ?, arrival_from = ?, departure_before = ?, \
                  pets_allowed = ?, deposit_alert_days = ?, terms_page_id = ?, \
-                 balance_reminder_days = ?, balance_reminder_interval = ? WHERE cottage_id = ?",
+                 balance_reminder_days = ?, balance_reminder_interval = ?, \
+                 free_cancellation_days = ?, early_refund_percent = ?, late_refund_percent = ? \
+                 WHERE cottage_id = ?",
             )
             .bind(rules.horizon.months)
             .bind(rules.horizon.until)
@@ -178,6 +187,9 @@ impl HouseRulesRepository for MariaDbHouseRules {
             .bind(rules.terms_page)
             .bind(rules.balance_reminder_days)
             .bind(rules.balance_reminder_interval)
+            .bind(rules.free_cancellation_days)
+            .bind(rules.early_refund_percent)
+            .bind(rules.late_refund_percent)
             .bind(cottage.0)
             .execute(&mut *tx)
             .await

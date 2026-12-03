@@ -169,6 +169,16 @@ pub struct HouseRules {
     /// Then a reminder every this many days until the due date (F008).
     #[serde(default = "one_day")]
     pub balance_reminder_interval: u16,
+    /// Free cancellation until this many days before the arrival, the limit day included
+    /// (F010).
+    #[serde(default)]
+    pub free_cancellation_days: u16,
+    /// Share of what was paid refunded when the guest cancels until then (F010).
+    #[serde(default)]
+    pub early_refund_percent: u8,
+    /// Share of what was paid refunded when the guest cancels after (F010).
+    #[serde(default)]
+    pub late_refund_percent: u8,
 }
 
 fn one_day() -> u16 {
@@ -231,6 +241,10 @@ pub enum RuleError {
     ReminderDays,
     #[error("rappels de solde : tous les 1 à {MAX_REMINDER_INTERVAL} jours")]
     ReminderInterval,
+    #[error("annulation gratuite : de 0 à {MAX_DAYS} jours avant l'arrivée")]
+    FreeCancellationDays,
+    #[error("remboursement : de 0 à 100 %")]
+    RefundPercent,
 }
 
 impl HouseRules {
@@ -287,6 +301,12 @@ impl HouseRules {
         if !(1..=MAX_REMINDER_INTERVAL).contains(&self.balance_reminder_interval) {
             errors.push(RuleError::ReminderInterval);
         }
+        if self.free_cancellation_days > MAX_DAYS {
+            errors.push(RuleError::FreeCancellationDays);
+        }
+        if self.early_refund_percent > 100 || self.late_refund_percent > 100 {
+            errors.push(RuleError::RefundPercent);
+        }
         if errors.is_empty() {
             Ok(self)
         } else {
@@ -294,87 +314,68 @@ impl HouseRules {
         }
     }
 
+    /// Every rule shown to the owners, with its label, in the order of the screen.
+    fn shown(&self) -> Vec<(&'static str, String)> {
+        vec![
+            ("Capacité", self.capacity.to_string()),
+            ("Délai minimum", days(self.min_delay_days)),
+            ("Arrivées", self.arrival_weekdays.describe()),
+            ("Départs", self.departure_weekdays.describe()),
+            ("Acompte", deposit(self.deposit)),
+            (
+                "Solde",
+                format!("{} avant l'arrivée", days(self.balance_days)),
+            ),
+            ("Taxe de séjour", euros(self.tourist_tax.per_adult_night)),
+            (
+                "Taxe additionnelle",
+                percent_bp(self.tourist_tax.additional_bp),
+            ),
+            (
+                "Exonération",
+                format!("moins de {} ans", self.tourist_tax.exempt_under),
+            ),
+            ("Réservable", horizon(self.horizon)),
+            ("Arrivée à partir de", clock_time(self.arrival_from)),
+            ("Départ avant", clock_time(self.departure_before)),
+            ("Animaux", yes_no(self.pets_allowed)),
+            ("Alerte d'acompte", days(self.deposit_alert_days)),
+            (
+                "Premier rappel de solde",
+                format!("{} avant l'échéance", days(self.balance_reminder_days)),
+            ),
+            (
+                "Rappels de solde",
+                format!("tous les {}", days(self.balance_reminder_interval)),
+            ),
+            (
+                "Annulation gratuite",
+                format!(
+                    "jusqu'à {} avant l'arrivée",
+                    days(self.free_cancellation_days)
+                ),
+            ),
+            (
+                "Remboursement avant",
+                format!("{} %", self.early_refund_percent),
+            ),
+            (
+                "Remboursement après",
+                format!("{} %", self.late_refund_percent),
+            ),
+        ]
+    }
+
     /// French summary of what changed, for the history ("Capacité : 5 → 6").
     #[must_use]
     pub fn describe_changes(&self, after: &Self) -> String {
-        let mut changes = Vec::new();
-        let mut diff = |label: &str, before: String, now: String| {
-            if before != now {
-                changes.push(format!("{label} : {before} → {now}"));
-            }
-        };
-        diff(
-            "Capacité",
-            self.capacity.to_string(),
-            after.capacity.to_string(),
-        );
-        diff(
-            "Délai minimum",
-            days(self.min_delay_days),
-            days(after.min_delay_days),
-        );
-        diff(
-            "Arrivées",
-            self.arrival_weekdays.describe(),
-            after.arrival_weekdays.describe(),
-        );
-        diff(
-            "Départs",
-            self.departure_weekdays.describe(),
-            after.departure_weekdays.describe(),
-        );
-        diff("Acompte", deposit(self.deposit), deposit(after.deposit));
-        diff(
-            "Solde",
-            format!("{} avant l'arrivée", days(self.balance_days)),
-            format!("{} avant l'arrivée", days(after.balance_days)),
-        );
-        diff(
-            "Taxe de séjour",
-            euros(self.tourist_tax.per_adult_night),
-            euros(after.tourist_tax.per_adult_night),
-        );
-        diff(
-            "Taxe additionnelle",
-            percent_bp(self.tourist_tax.additional_bp),
-            percent_bp(after.tourist_tax.additional_bp),
-        );
-        diff(
-            "Exonération",
-            format!("moins de {} ans", self.tourist_tax.exempt_under),
-            format!("moins de {} ans", after.tourist_tax.exempt_under),
-        );
-        diff("Réservable", horizon(self.horizon), horizon(after.horizon));
-        diff(
-            "Arrivée à partir de",
-            clock_time(self.arrival_from),
-            clock_time(after.arrival_from),
-        );
-        diff(
-            "Départ avant",
-            clock_time(self.departure_before),
-            clock_time(after.departure_before),
-        );
-        diff(
-            "Animaux",
-            yes_no(self.pets_allowed),
-            yes_no(after.pets_allowed),
-        );
-        diff(
-            "Alerte d'acompte",
-            days(self.deposit_alert_days),
-            days(after.deposit_alert_days),
-        );
-        diff(
-            "Premier rappel de solde",
-            format!("{} avant l'échéance", days(self.balance_reminder_days)),
-            format!("{} avant l'échéance", days(after.balance_reminder_days)),
-        );
-        diff(
-            "Rappels de solde",
-            format!("tous les {}", days(self.balance_reminder_interval)),
-            format!("tous les {}", days(after.balance_reminder_interval)),
-        );
+        let mut changes: Vec<String> = self
+            .shown()
+            .into_iter()
+            .zip(after.shown())
+            .filter(|((_, before), (_, now))| before != now)
+            .map(|((label, before), (_, now))| format!("{label} : {before} → {now}"))
+            .collect();
         if self.terms_page != after.terms_page {
             changes.push("Page des conditions de location changée".to_owned());
         }
@@ -477,6 +478,9 @@ mod tests {
             terms_page: None,
             balance_reminder_days: 7,
             balance_reminder_interval: 3,
+            free_cancellation_days: 30,
+            early_refund_percent: 100,
+            late_refund_percent: 0,
         }
     }
 

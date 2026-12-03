@@ -180,7 +180,8 @@ async fn f004_s09_house_rules_and_history() {
             "horizon": { "months": 24, "until": null },
             "arrival_from": 960, "departure_before": 600, "pets_allowed": false,
             "deposit_alert_days": 7, "terms_page": null,
-            "balance_reminder_days": 7, "balance_reminder_interval": 3
+            "balance_reminder_days": 7, "balance_reminder_interval": 3,
+            "free_cancellation_days": 30, "early_refund_percent": 100, "late_refund_percent": 0
         })
     );
 
