@@ -36,6 +36,8 @@ interface RulesDraft {
   departureBefore: number;
   pets: boolean;
   alertDays: string;
+  reminderDays: string;
+  reminderInterval: string;
   /** Id of the rental terms page, '' for none. */
   termsPage: string;
 }
@@ -82,6 +84,8 @@ function draftOf(rules: HouseRules): RulesDraft {
     departureBefore: rules.departure_before,
     pets: rules.pets_allowed,
     alertDays: String(rules.deposit_alert_days),
+    reminderDays: String(rules.balance_reminder_days),
+    reminderInterval: String(rules.balance_reminder_interval),
     termsPage: rules.terms_page === null ? '' : String(rules.terms_page),
   };
 }
@@ -266,6 +270,30 @@ function whole(text: string): number | null {
                 (input)="patch({ alertDays: alertDays.value })"
               />
             </label>
+            <div class="flex flex-wrap gap-6">
+              <label class="flex flex-col gap-1 text-sm">
+                Premier rappel de solde au voyageur (jours avant l'échéance, 0 = aucun)
+                <input
+                  #reminderDays
+                  class="h-9 w-24 rounded-md border border-input px-2 text-right"
+                  inputmode="numeric"
+                  name="reminderDays"
+                  [value]="d.reminderDays"
+                  (input)="patch({ reminderDays: reminderDays.value })"
+                />
+              </label>
+              <label class="flex flex-col gap-1 text-sm">
+                Puis un rappel tous les (jours)
+                <input
+                  #reminderInterval
+                  class="h-9 w-24 rounded-md border border-input px-2 text-right"
+                  inputmode="numeric"
+                  name="reminderInterval"
+                  [value]="d.reminderInterval"
+                  (input)="patch({ reminderInterval: reminderInterval.value })"
+                />
+              </label>
+            </div>
           </fieldset>
 
           <fieldset class="flex flex-col gap-3 rounded-lg border p-4">
@@ -549,6 +577,14 @@ export function rulesFrom(draft: RulesDraft): { rules: HouseRules | null; errors
   const exemptUnder = need(whole(draft.exemptUnder), "Âge d'exonération : un nombre entier.");
   const months = need(whole(draft.horizonMonths), 'Réservable : un nombre entier de mois.');
   const alertDays = need(whole(draft.alertDays), "Alerte d'acompte : un nombre entier de jours.");
+  const reminderDays = need(
+    whole(draft.reminderDays),
+    'Premier rappel de solde : un nombre entier de jours.',
+  );
+  const reminderInterval = need(
+    whole(draft.reminderInterval),
+    'Rappels de solde : un nombre entier de jours.',
+  );
   if (errors.length > 0) {
     return { rules: null, errors };
   }
@@ -574,6 +610,8 @@ export function rulesFrom(draft: RulesDraft): { rules: HouseRules | null; errors
       departure_before: draft.departureBefore,
       pets_allowed: draft.pets,
       deposit_alert_days: alertDays,
+      balance_reminder_days: reminderDays,
+      balance_reminder_interval: reminderInterval,
       terms_page: draft.termsPage === '' ? null : Number(draft.termsPage),
     },
   };

@@ -250,6 +250,32 @@ const MESSAGE_STATUS: Record<string, string> = {
           </ul>
         }
 
+        @if (
+          b.status !== 'annulee' && b.amounts.balance_due && b.amounts.paid < b.amounts.stay_total
+        ) {
+          <form
+            class="flex flex-wrap items-end gap-3 rounded-lg border p-4 text-sm"
+            aria-label="Accorder un délai pour le solde"
+            (submit)="$event.preventDefault(); grantMoreTime(b, newDue.value)"
+          >
+            <label class="flex flex-col gap-1">
+              Nouvelle échéance du solde (le voyageur n'est pas prévenu automatiquement)
+              <input
+                #newDue
+                class="h-9 rounded-md border border-input px-2"
+                type="date"
+                name="balanceDue"
+                [min]="today"
+                [max]="b.arrival"
+                [value]="b.amounts.balance_due"
+              />
+            </label>
+            <button hlmBtn variant="outline" type="submit" [disabled]="busy()">
+              Accorder un délai
+            </button>
+          </form>
+        }
+
         @if (b.status !== 'annulee') {
           <section class="flex flex-col gap-2 rounded-lg border border-destructive/40 p-4">
             <h2 class="font-semibold">Annuler la réservation</h2>
@@ -392,6 +418,14 @@ export class BookingDetailPage {
     await this.act(() =>
       this.api.recordPayment(booking.id, { amount: cents, paid_on: paidOn, method, note }),
     );
+  }
+
+  protected async grantMoreTime(booking: BookingDetail, due: string): Promise<void> {
+    if (!due) {
+      this.errors.set(['Choisissez la nouvelle échéance du solde.']);
+      return;
+    }
+    await this.act(() => this.api.grantMoreTime(booking.id, due));
   }
 
   protected async cancel(booking: BookingDetail, reason: string): Promise<void> {

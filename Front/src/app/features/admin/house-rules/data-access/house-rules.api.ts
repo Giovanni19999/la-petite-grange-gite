@@ -26,6 +26,10 @@ export interface HouseRules {
   deposit_alert_days: number;
   /** Page of the rental terms; booking is closed without it. */
   terms_page: number | null;
+  /** First balance reminder this many days before the due date, 0: none (F008). */
+  balance_reminder_days: number;
+  /** Then a reminder every this many days. */
+  balance_reminder_interval: number;
 }
 
 export interface RuleChangeEntry {
