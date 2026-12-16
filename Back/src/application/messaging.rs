@@ -35,6 +35,8 @@ pub struct Email {
     pub text: String,
     pub html: Option<String>,
     pub attachments: Vec<AttachmentData>,
+    /// Address the answers go to, instead of the one of the settings (F017).
+    pub reply_to: Option<String>,
 }
 
 /// A file attached to an email, read from the private directory.
@@ -310,6 +312,7 @@ impl MessagingService {
                 text,
                 html,
                 attachments,
+                reply_to,
             } => {
                 let mut files = Vec::new();
                 for attachment in attachments {
@@ -336,6 +339,7 @@ impl MessagingService {
                                 text: text.clone(),
                                 html: html.clone(),
                                 attachments: files,
+                                reply_to: reply_to.clone(),
                             },
                         )
                         .await,
@@ -403,6 +407,7 @@ impl MessagingService {
                 text: TEST_TEXT.to_owned(),
                 html: Some(format!("<p>{TEST_TEXT}</p>")),
                 attachments: Vec::new(),
+                reply_to: None,
             };
             results.push(TestResult {
                 recipient: address.clone(),

@@ -7,6 +7,7 @@ use std::sync::Arc;
 use crate::application::auth::AuthService;
 use crate::application::bookings::BookingService;
 use crate::application::calendar::CalendarService;
+use crate::application::contact::ContactService;
 use crate::application::health::DatabaseProbe;
 use crate::application::house_rules::HouseRulesService;
 use crate::application::ical::IcalService;
@@ -34,6 +35,7 @@ pub struct AppState {
     pub templates: Arc<TemplatesService>,
     pub bookings: Arc<BookingService>,
     pub ical: Arc<IcalService>,
+    pub contact: Arc<ContactService>,
     /// Directory of the public media files, served by the API itself in development only
     /// (`SERVE_MEDIA_FILES`); in production Caddy serves them (ADR-0017).
     pub serve_media_dir: Option<PathBuf>,

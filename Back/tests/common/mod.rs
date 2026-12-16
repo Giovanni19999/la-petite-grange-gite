@@ -10,9 +10,10 @@ use axum::http::{Request, header};
 use axum::response::Response;
 use gite_api::application::auth::LoginThrottle;
 use gite_api::application::bookings::BookingService;
+use gite_api::application::contact::ContactService;
 use gite_api::application::media::MediaSettings;
 use gite_api::application::messaging::MessagingService;
-use gite_api::config::{BookingConfig, PaymentProvider};
+use gite_api::config::{BookingConfig, ContactConfig, PaymentProvider};
 use gite_api::domain::auth::{Password, SessionPolicy};
 use gite_api::domain::media::{ImageSettings, UploadLimits};
 use gite_api::http::router;
@@ -46,6 +47,8 @@ pub struct TestApp {
     pub messaging: Arc<MessagingService>,
     /// Booking use cases, to run the deposit check by hand (F007).
     pub bookings: Arc<BookingService>,
+    /// Contact form use cases, to forget the old messages by hand (F017).
+    pub contact: Arc<ContactService>,
     pub pool: MySqlPool,
 }
 
@@ -115,6 +118,10 @@ impl TestApp {
                     max_attempts: 5,
                     attempt_window: Duration::minutes(60),
                 },
+                contact: ContactConfig {
+                    max_messages: 3,
+                    window: Duration::minutes(60),
+                },
             },
             senders,
         )
@@ -124,6 +131,7 @@ impl TestApp {
         Self {
             messaging: state.messaging.clone(),
             bookings: state.bookings.clone(),
+            contact: state.contact.clone(),
             router: router(state),
             _container: container,
             media_dir,

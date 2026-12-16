@@ -12,7 +12,7 @@ use crate::app_state::AppState;
 use crate::application::templates::{Layout, TemplateSettings, TemplatesError};
 use crate::domain::messaging::Channel;
 use crate::domain::page::Lang;
-use crate::domain::templates::{Moment, Recipient};
+use crate::domain::templates::{Moment, Recipient, variables_of};
 use crate::http::auth::AdminUser;
 use crate::http::error::ApiError;
 
@@ -154,9 +154,7 @@ async fn templates(
                 TemplateResponse {
                     recipient: definition.recipient.as_str(),
                     moment: definition.moment.into(),
-                    variables: definition
-                        .recipient
-                        .variables()
+                    variables: variables_of(&definition.code, definition.recipient)
                         .into_iter()
                         .map(|variable| VariableResponse {
                             name: variable.name,

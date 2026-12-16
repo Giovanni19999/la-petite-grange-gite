@@ -131,6 +131,14 @@ pub struct BookingConfig {
     pub attempt_window: Duration,
 }
 
+/// Rate limit of the contact form (F017).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ContactConfig {
+    /// Most messages per IP address in the window.
+    pub max_messages: u32,
+    pub window: Duration,
+}
+
 /// Validated technical configuration of the API.
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -157,6 +165,8 @@ pub struct Config {
     pub messaging: MessagingConfig,
     /// Direct bookings.
     pub bookings: BookingConfig,
+    /// Contact form.
+    pub contact: ContactConfig,
 }
 
 /// Configuration error, always naming the faulty variable.
@@ -195,6 +205,8 @@ mod defaults {
     pub const SITE_URL: &str = "http://localhost:4200";
     pub const BOOKING_MAX_ATTEMPTS: &str = "5";
     pub const BOOKING_WINDOW_MINUTES: &str = "60";
+    pub const CONTACT_MAX_MESSAGES: &str = "5";
+    pub const CONTACT_WINDOW_MINUTES: &str = "60";
 }
 
 impl Config {
@@ -309,6 +321,7 @@ impl Config {
             availability_max_days,
             messaging: messaging_config(&lookup)?,
             bookings: booking_config(&lookup)?,
+            contact: contact_config(&lookup)?,
         })
     }
 }
@@ -434,6 +447,22 @@ fn booking_config(lookup: &impl Fn(&str) -> Option<String>) -> Result<BookingCon
     })
 }
 
+/// Contact form (F017): rate limit.
+fn contact_config(lookup: &impl Fn(&str) -> Option<String>) -> Result<ContactConfig, ConfigError> {
+    Ok(ContactConfig {
+        max_messages: positive(
+            lookup,
+            "CONTACT_MAX_MESSAGES",
+            defaults::CONTACT_MAX_MESSAGES,
+        )?,
+        window: Duration::minutes(i64::from(positive(
+            lookup,
+            "CONTACT_WINDOW_MINUTES",
+            defaults::CONTACT_WINDOW_MINUTES,
+        )?)),
+    })
+}
+
 /// Media library settings (F003, ADR-0017): directory, limits, sizes, public URL.
 fn media_config(
     lookup: &impl Fn(&str) -> Option<String>,
@@ -528,6 +557,8 @@ mod tests {
         assert_eq!(config.bookings.site_url, "http://localhost:4200");
         assert_eq!(config.bookings.max_attempts, 5);
         assert_eq!(config.bookings.attempt_window, Duration::minutes(60));
+        assert_eq!(config.contact.max_messages, 5);
+        assert_eq!(config.contact.window, Duration::minutes(60));
     }
 
     #[test]

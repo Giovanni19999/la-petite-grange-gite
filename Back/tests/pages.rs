@@ -80,7 +80,8 @@ async fn f002_s02_menu() {
             { "title": "La Petite Grange", "path": "/" },
             { "title": "Le gîte", "path": "/le-gite" },
             { "title": "La région", "path": "/la-region" },
-            { "title": "Accès", "path": "/acces" }
+            { "title": "Accès", "path": "/acces" },
+            { "title": "Contact", "path": "/contact" }
         ])
     );
     assert_eq!(

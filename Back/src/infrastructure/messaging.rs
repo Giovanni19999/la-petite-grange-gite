@@ -83,6 +83,7 @@ struct MessageRow {
     body_text: String,
     body_html: Option<String>,
     attachments: Option<String>,
+    reply_to: Option<String>,
     status: String,
     attempts: u8,
     last_error: Option<String>,
@@ -106,6 +107,7 @@ impl TryFrom<MessageRow> for QueuedMessage {
                     .transpose()
                     .context("invalid attachments stored")?
                     .unwrap_or_default(),
+                reply_to: row.reply_to,
             },
             Channel::Sms => Content::Sms {
                 text: row.body_text,
@@ -125,8 +127,17 @@ impl TryFrom<MessageRow> for QueuedMessage {
     }
 }
 
+/// What a message of the queue belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Origin {
+    Site,
+    Booking(u64),
+    /// Deleted with this contact message (F017).
+    Contact(u64),
+}
+
 /// Queues a message unless its key is already queued; true if added. Used by other
-/// repositories inside their own transaction (ADR-0019), with the booking it belongs to.
+/// repositories inside their own transaction (ADR-0019), with what it belongs to.
 ///
 /// # Errors
 ///
@@ -135,14 +146,20 @@ pub(crate) async fn insert_message<'e>(
     executor: impl MySqlExecutor<'e>,
     message: &OutgoingMessage,
     now: OffsetDateTime,
-    booking: Option<u64>,
+    origin: Origin,
 ) -> anyhow::Result<bool> {
-    let (subject, text, html, attachments) = match &message.content {
+    let (booking, contact) = match origin {
+        Origin::Site => (None, None),
+        Origin::Booking(id) => (Some(id), None),
+        Origin::Contact(id) => (None, Some(id)),
+    };
+    let (subject, text, html, attachments, reply_to) = match &message.content {
         Content::Email {
             subject,
             text,
             html,
             attachments,
+            reply_to,
         } => (
             subject.as_str(),
             text.as_str(),
@@ -150,13 +167,14 @@ pub(crate) async fn insert_message<'e>(
             (!attachments.is_empty())
                 .then(|| serde_json::to_string(attachments))
                 .transpose()?,
+            reply_to.as_deref(),
         ),
-        Content::Sms { text } => ("", text.as_str(), None, None),
+        Content::Sms { text } => ("", text.as_str(), None, None, None),
     };
     let result = sqlx::query(
         "INSERT IGNORE INTO outgoing_messages (message_key, channel, recipient, subject, \
-         body_text, body_html, attachments, booking_id, status, attempts, next_attempt_at, \
-         created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?)",
+         body_text, body_html, attachments, reply_to, booking_id, contact_message_id, status, \
+         attempts, next_attempt_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?)",
     )
     .bind(&message.key)
     .bind(message.content.channel().as_str())
@@ -165,7 +183,9 @@ pub(crate) async fn insert_message<'e>(
     .bind(text)
     .bind(html)
     .bind(attachments)
+    .bind(reply_to)
     .bind(booking)
+    .bind(contact)
     .bind(to_db(now))
     .bind(to_db(now))
     .execute(executor)
@@ -185,7 +205,7 @@ pub(crate) async fn booking_messages<'e>(
 ) -> anyhow::Result<Vec<QueuedMessage>> {
     let rows: Vec<MessageRow> = sqlx::query_as(
         "SELECT id, message_key, channel, recipient, subject, body_text, body_html, \
-         attachments, status, attempts, last_error, created_at, sent_at \
+         attachments, reply_to, status, attempts, last_error, created_at, sent_at \
          FROM outgoing_messages WHERE booking_id = ? ORDER BY created_at DESC, id DESC",
     )
     .bind(booking)
@@ -247,7 +267,7 @@ impl MessageStore for MariaDbMessages {
         message: &'a OutgoingMessage,
         now: OffsetDateTime,
     ) -> BoxFuture<'a, anyhow::Result<bool>> {
-        Box::pin(async move { insert_message(&self.pool, message, now, None).await })
+        Box::pin(async move { insert_message(&self.pool, message, now, Origin::Site).await })
     }
 
     fn claim_due(
@@ -262,7 +282,7 @@ impl MessageStore for MariaDbMessages {
                 .context("cannot start a transaction")?;
             let row: Option<MessageRow> = sqlx::query_as(
                 "SELECT id, message_key, channel, recipient, subject, body_text, body_html, \
-                 attachments, status, attempts, last_error, created_at, sent_at \
+                 attachments, reply_to, status, attempts, last_error, created_at, sent_at \
                  FROM outgoing_messages \
                  WHERE status = 'pending' AND next_attempt_at <= ? \
                  ORDER BY next_attempt_at, id LIMIT 1 FOR UPDATE SKIP LOCKED",
@@ -340,7 +360,7 @@ impl MessageStore for MariaDbMessages {
         Box::pin(async move {
             let rows: Vec<MessageRow> = sqlx::query_as(
                 "SELECT id, message_key, channel, recipient, subject, body_text, body_html, \
-                 attachments, status, attempts, last_error, created_at, sent_at \
+                 attachments, reply_to, status, attempts, last_error, created_at, sent_at \
                  FROM outgoing_messages \
                  ORDER BY status IN ('failed', 'to_check') DESC, created_at DESC, id DESC \
                  LIMIT ?",

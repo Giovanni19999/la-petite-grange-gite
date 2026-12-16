@@ -14,7 +14,7 @@ use crate::application::ical::{Feed, FeedFetcher, IcalRepository, IcalSettings, 
 use crate::domain::calendar::DateRange;
 use crate::domain::ical::{ExportEvent, FeedError, FeedEvent, MAX_FEED_BYTES};
 use crate::domain::messaging::OutgoingMessage;
-use crate::infrastructure::messaging::insert_message;
+use crate::infrastructure::messaging::{Origin, insert_message};
 
 fn to_db(value: OffsetDateTime) -> PrimitiveDateTime {
     let utc = value.to_offset(UtcOffset::UTC);
@@ -328,7 +328,7 @@ impl IcalRepository for MariaDbIcal {
                 return Ok(false);
             }
             for message in messages {
-                insert_message(&mut *tx, message, now, None).await?;
+                insert_message(&mut *tx, message, now, Origin::Site).await?;
             }
             tx.commit().await.context("cannot commit the iCal alert")?;
             Ok(true)
@@ -434,7 +434,7 @@ impl IcalRepository for MariaDbIcal {
                 return Ok(false);
             }
             for message in messages {
-                insert_message(&mut *tx, message, now, None).await?;
+                insert_message(&mut *tx, message, now, Origin::Site).await?;
             }
             tx.commit()
                 .await

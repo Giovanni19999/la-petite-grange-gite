@@ -266,6 +266,7 @@ fn email(key: &str) -> OutgoingMessage {
             text: "Bonjour".to_owned(),
             html: Some("<p>Bonjour</p>".to_owned()),
             attachments: Vec::new(),
+            reply_to: None,
         },
     }
 }

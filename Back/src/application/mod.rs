@@ -5,6 +5,7 @@ pub mod auth;
 pub mod booking_messages;
 pub mod bookings;
 pub mod calendar;
+pub mod contact;
 pub mod health;
 pub mod house_rules;
 pub mod ical;

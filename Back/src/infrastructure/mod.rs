@@ -3,6 +3,7 @@
 pub mod auth;
 pub mod bookings;
 pub mod calendar;
+pub mod contact;
 pub mod documents;
 pub mod house_rules;
 pub mod ical;

@@ -272,6 +272,8 @@ pub enum Content {
         html: Option<String>,
         /// Files of the private directory, read when the email is sent.
         attachments: Vec<Attachment>,
+        /// Address the answers go to, instead of the one of the settings (F017).
+        reply_to: Option<String>,
     },
     Sms {
         text: String,
