@@ -96,6 +96,11 @@ export interface AvailabilityBlock extends BlockBase {
   months: number;
 }
 
+/** Contact form (F017): no setting. */
+export interface ContactBlock extends BlockBase {
+  type: 'contact';
+}
+
 /** A block with its texts already resolved in the page language by the API. */
 export type PublicBlock =
   | HeroBlock
@@ -105,7 +110,8 @@ export type PublicBlock =
   | GalleryBlock
   | ImageBlock
   | CarouselBlock
-  | AvailabilityBlock;
+  | AvailabilityBlock
+  | ContactBlock;
 
 export interface PublicPage {
   lang: Lang;

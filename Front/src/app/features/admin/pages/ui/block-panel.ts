@@ -359,6 +359,12 @@ const MAX_COLUMNS = 4;
             (changed)="patch({ months: $event })"
           />
         }
+        @case ('contact') {
+          <p class="text-sm text-muted-foreground">
+            Formulaire de contact. Les messages arrivent dans « Messages reçus » et par e-mail ; les
+            textes des e-mails se règlent dans « Modèles de messages ».
+          </p>
+        }
       }
 
       <hr />

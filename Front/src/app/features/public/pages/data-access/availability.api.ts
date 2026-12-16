@@ -63,6 +63,8 @@ export interface Quote {
   balance_due: IsoDate | null;
   /** Paid on arrival, apart from the stay total. */
   tourist_tax: number;
+  /** Page of the contact form (F017); `null` when there is none. */
+  contact_path: string | null;
 }
 
 /** Public calendar and quote (F004). */

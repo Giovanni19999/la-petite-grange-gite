@@ -35,6 +35,7 @@ const QUOTE: Quote = {
   balance: 26_000,
   balance_due: '2027-06-10',
   tourist_tax: 1_200,
+  contact_path: null,
 };
 
 const TRACKED: TrackedBooking = {

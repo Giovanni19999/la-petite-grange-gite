@@ -82,6 +82,10 @@ export interface DraftAvailabilityBlock extends DraftBlockBase {
   months: number;
 }
 
+export interface DraftContactBlock extends DraftBlockBase {
+  type: 'contact';
+}
+
 /** A block as stored in the draft: texts in both languages. */
 export type DraftBlock =
   | DraftHeroBlock
@@ -91,7 +95,8 @@ export type DraftBlock =
   | DraftGalleryBlock
   | DraftImageBlock
   | DraftCarouselBlock
-  | DraftAvailabilityBlock;
+  | DraftAvailabilityBlock
+  | DraftContactBlock;
 
 export type BlockType = DraftBlock['type'];
 

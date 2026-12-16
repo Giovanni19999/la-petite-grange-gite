@@ -27,6 +27,7 @@ export const BLOCK_TYPES: readonly { type: BlockType; label: string; description
     label: 'Disponibilités',
     description: 'Calendrier, prix par nuit et devis',
   },
+  { type: 'contact', label: 'Contact', description: 'Formulaire pour vous écrire' },
 ];
 
 /** Seconds between two photos of a carousel, by default (F024). */
@@ -113,6 +114,8 @@ export function newBlock(type: BlockType, taken: ReadonlySet<string>): DraftBloc
       };
     case 'availability':
       return { ...base, type, months: 2 };
+    case 'contact':
+      return { ...base, type };
   }
 }
 
@@ -274,6 +277,9 @@ export function toPreviewBlock(
       break;
     case 'availability':
       preview = { ...common, type: 'availability', months: block.months };
+      break;
+    case 'contact':
+      preview = { ...common, type: 'contact' };
       break;
   }
   return fallback.length > 0 ? { ...preview, fallback } : preview;

@@ -5,6 +5,7 @@ import { firstValueFrom } from 'rxjs';
 
 import { LOGIN_PATH } from '../../../core/auth/auth.guard';
 import { AuthStore } from '../../../core/auth/auth.store';
+import { ContactMessagesApi } from '../contact/data-access/contact-messages.api';
 import { MessagingApi } from '../messaging/data-access/messaging.api';
 
 /** Admin home: entry points to the admin features (the full dashboard comes later). */
@@ -21,6 +22,16 @@ import { MessagingApi } from '../messaging/data-access/messaging.api';
       <p class="mt-2 text-muted-foreground">Connecté en tant que {{ store.user()?.email }}.</p>
       <nav class="mt-8 flex flex-wrap gap-2" aria-label="Administration">
         <a hlmBtn variant="outline" routerLink="/admin/reservations">Réservations</a>
+        <a hlmBtn variant="outline" routerLink="/admin/messages-recus">
+          Messages reçus
+          @if (unreadMessages() > 0) {
+            <span
+              class="rounded bg-primary px-1.5 text-xs text-primary-foreground"
+              data-testid="unread"
+              >{{ unreadMessages() }} non lu{{ unreadMessages() > 1 ? 's' : '' }}</span
+            >
+          }
+        </a>
         <a hlmBtn variant="outline" routerLink="/admin/pages">Pages du site</a>
         <a hlmBtn variant="outline" routerLink="/admin/medias">Médiathèque</a>
         <a hlmBtn variant="outline" routerLink="/admin/fermetures">Fermetures</a>
@@ -49,11 +60,23 @@ export class DashboardPage {
   protected readonly store = inject(AuthStore);
   private readonly router = inject(Router);
   private readonly messaging = inject(MessagingApi);
+  private readonly contact = inject(ContactMessagesApi);
   /** Failed or to-check messages (F025). */
   protected readonly messageProblems = signal(0);
+  /** Messages of the contact form to read (F017). */
+  protected readonly unreadMessages = signal(0);
 
   constructor() {
     void this.loadProblems();
+    void this.loadUnread();
+  }
+
+  private async loadUnread(): Promise<void> {
+    try {
+      this.unreadMessages.set((await firstValueFrom(this.contact.unread())).count);
+    } catch {
+      this.unreadMessages.set(0);
+    }
   }
 
   private async loadProblems(): Promise<void> {
