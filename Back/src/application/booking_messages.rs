@@ -7,7 +7,6 @@ use time::Duration;
 use crate::application::bookings::{Booking, BookingError, BookingService, NewEvent};
 use crate::application::templates::{Layout, clean_email_body, email_content, pick};
 use crate::domain::auth::UserId;
-use crate::domain::booking::BookingStatus;
 use crate::domain::calendar::paris_clock;
 use crate::domain::messaging::{Channel, Content, OutgoingMessage};
 use crate::domain::templates::{
@@ -193,9 +192,7 @@ impl BookingService {
         author: UserId,
     ) -> Result<(), BookingError> {
         let (booking, definition) = self.manual_template(id, code).await?;
-        if booking.status == BookingStatus::Cancelled {
-            return Err(crate::domain::booking::BookingRuleError::Cancelled.into());
-        }
+        booking.status.open()?;
         let prefix = Self::manual_prefix(&booking, code);
         if !message.again && self.ports.bookings.has_message(booking.id, &prefix).await? {
             return Err(BookingError::AlreadySent);

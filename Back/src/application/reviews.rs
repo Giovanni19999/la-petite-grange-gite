@@ -14,7 +14,7 @@ use crate::application::health::BoxFuture;
 use crate::application::messaging::MessagingService;
 use crate::application::templates::{Layout, TemplatesService, content, pick};
 use crate::domain::auth::UserId;
-use crate::domain::booking::{BookingStatus, date_text};
+use crate::domain::booking::date_text;
 use crate::domain::calendar::paris_date;
 use crate::domain::messaging::{Channel, OutgoingMessage};
 use crate::domain::page::{Lang, Localized};
@@ -315,7 +315,7 @@ impl ReviewService {
             .by_token(token)
             .await?
             .ok_or(ReviewServiceError::NotFound)?;
-        let closed = if booking.status == BookingStatus::Cancelled {
+        let closed = if !booking.status.blocks_dates() {
             Some(ReviewError::Cancelled)
         } else if self.today() < booking.departure {
             Some(ReviewError::NotEnded)

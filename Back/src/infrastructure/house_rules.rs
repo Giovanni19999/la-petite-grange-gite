@@ -53,6 +53,10 @@ struct RulesRow {
     free_cancellation_days: u16,
     early_refund_percent: u8,
     late_refund_percent: u8,
+    offline_deposit: bool,
+    payment_hold_minutes: u16,
+    last_minute_transfer: bool,
+    transfer_days: u16,
 }
 
 impl TryFrom<RulesRow> for HouseRules {
@@ -94,6 +98,10 @@ impl TryFrom<RulesRow> for HouseRules {
             free_cancellation_days: row.free_cancellation_days,
             early_refund_percent: row.early_refund_percent,
             late_refund_percent: row.late_refund_percent,
+            offline_deposit: row.offline_deposit,
+            payment_hold_minutes: row.payment_hold_minutes,
+            last_minute_transfer: row.last_minute_transfer,
+            transfer_days: row.transfer_days,
         })
     }
 }
@@ -127,7 +135,8 @@ impl HouseRulesRepository for MariaDbHouseRules {
                  tourist_tax_additional_bp, tourist_tax_exempt_under, arrival_from, \
                  departure_before, pets_allowed, deposit_alert_days, terms_page_id, \
                  balance_reminder_days, balance_reminder_interval, free_cancellation_days, \
-                 early_refund_percent, late_refund_percent \
+                 early_refund_percent, late_refund_percent, offline_deposit, \
+                 payment_hold_minutes, last_minute_transfer, transfer_days \
                  FROM booking_rules WHERE cottage_id = ?",
             )
             .bind(cottage.0)
@@ -164,7 +173,9 @@ impl HouseRulesRepository for MariaDbHouseRules {
                  tourist_tax_exempt_under = ?, arrival_from = ?, departure_before = ?, \
                  pets_allowed = ?, deposit_alert_days = ?, terms_page_id = ?, \
                  balance_reminder_days = ?, balance_reminder_interval = ?, \
-                 free_cancellation_days = ?, early_refund_percent = ?, late_refund_percent = ? \
+                 free_cancellation_days = ?, early_refund_percent = ?, late_refund_percent = ?, \
+                 offline_deposit = ?, payment_hold_minutes = ?, last_minute_transfer = ?, \
+                 transfer_days = ? \
                  WHERE cottage_id = ?",
             )
             .bind(rules.horizon.months)
@@ -190,6 +201,10 @@ impl HouseRulesRepository for MariaDbHouseRules {
             .bind(rules.free_cancellation_days)
             .bind(rules.early_refund_percent)
             .bind(rules.late_refund_percent)
+            .bind(rules.offline_deposit)
+            .bind(rules.payment_hold_minutes)
+            .bind(rules.last_minute_transfer)
+            .bind(rules.transfer_days)
             .bind(cottage.0)
             .execute(&mut *tx)
             .await

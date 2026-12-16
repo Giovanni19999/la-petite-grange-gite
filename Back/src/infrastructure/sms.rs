@@ -1,15 +1,14 @@
 //! SMS adapters of the [`SmsSender`] port (F025, ADR-0019): Brevo transactional SMS, or none.
 
-use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::Context;
 use serde::{Deserialize, Serialize};
 
 use crate::application::health::BoxFuture;
 use crate::application::messaging::SmsSender;
 use crate::config::Secret;
 use crate::domain::messaging::SendError;
+use crate::infrastructure::http_client::https_client;
 
 /// Longest wait for Brevo.
 const TIMEOUT: Duration = Duration::from_secs(20);
@@ -48,23 +47,8 @@ impl BrevoSms {
     ///
     /// The HTTP client cannot be built.
     pub fn new(base_url: &str, api_key: Secret) -> anyhow::Result<Self> {
-        let roots = rustls::RootCertStore {
-            roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
-        };
-        let tls = rustls::ClientConfig::builder_with_provider(Arc::new(
-            rustls::crypto::ring::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()
-        .context("cannot set up TLS")?
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-        let client = reqwest::Client::builder()
-            .tls_backend_preconfigured(tls)
-            .timeout(TIMEOUT)
-            .build()
-            .context("cannot build the HTTP client")?;
         Ok(Self {
-            client,
+            client: https_client(TIMEOUT)?,
             base_url: base_url.trim_end_matches('/').to_owned(),
             api_key,
         })

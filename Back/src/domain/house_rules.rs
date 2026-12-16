@@ -14,6 +14,10 @@ const MAX_DAYS: u16 = 365;
 const MAX_HORIZON_MONTHS: u16 = 60;
 const MAX_EXEMPT_AGE: u8 = 25;
 const MAX_REMINDER_INTERVAL: u16 = 60;
+/// Shortest and longest payment page the provider accepts (ADR-0024).
+const MIN_HOLD_MINUTES: u16 = 30;
+const MAX_HOLD_MINUTES: u16 = 24 * 60;
+const MAX_TRANSFER_DAYS: u16 = 30;
 const FULL_BP: u32 = 10_000;
 const PERCENT: u64 = 100;
 
@@ -179,10 +183,34 @@ pub struct HouseRules {
     /// Share of what was paid refunded when the guest cancels after (F010).
     #[serde(default)]
     pub late_refund_percent: u8,
+    /// With online payment, guests may still choose to pay offline, except last minute (F027).
+    #[serde(default = "yes")]
+    pub offline_deposit: bool,
+    /// The dates are held this long while the guest pays by card (F027).
+    #[serde(default = "min_hold")]
+    pub payment_hold_minutes: u16,
+    /// Last-minute stays may be paid by bank transfer when there is time (F009).
+    #[serde(default = "yes")]
+    pub last_minute_transfer: bool,
+    /// Days given for that transfer (F009).
+    #[serde(default = "three_days")]
+    pub transfer_days: u16,
+}
+
+fn yes() -> bool {
+    true
+}
+
+fn min_hold() -> u16 {
+    MIN_HOLD_MINUTES
 }
 
 fn one_day() -> u16 {
     1
+}
+
+fn three_days() -> u16 {
+    3
 }
 
 /// Minutes in a day.
@@ -245,6 +273,12 @@ pub enum RuleError {
     FreeCancellationDays,
     #[error("remboursement : de 0 à 100 %")]
     RefundPercent,
+    #[error(
+        "dates gardées pendant le paiement : de {MIN_HOLD_MINUTES} à {MAX_HOLD_MINUTES} minutes"
+    )]
+    HoldMinutes,
+    #[error("virement de dernière minute : de 1 à {MAX_TRANSFER_DAYS} jours")]
+    TransferDays,
 }
 
 impl HouseRules {
@@ -307,11 +341,25 @@ impl HouseRules {
         if self.early_refund_percent > 100 || self.late_refund_percent > 100 {
             errors.push(RuleError::RefundPercent);
         }
+        if !(MIN_HOLD_MINUTES..=MAX_HOLD_MINUTES).contains(&self.payment_hold_minutes) {
+            errors.push(RuleError::HoldMinutes);
+        }
+        if !(1..=MAX_TRANSFER_DAYS).contains(&self.transfer_days) {
+            errors.push(RuleError::TransferDays);
+        }
         if errors.is_empty() {
             Ok(self)
         } else {
             Err(errors)
         }
+    }
+
+    /// Day the balance of a stay is due, or `None` when it is already reached `today`: the
+    /// stay is last minute and everything is due at booking (F009).
+    #[must_use]
+    pub fn balance_date(&self, arrival: Date, today: Date) -> Option<Date> {
+        let date = arrival - time::Duration::days(i64::from(self.balance_days));
+        (date > today).then_some(date)
     }
 
     /// Every rule shown to the owners, with its label, in the order of the screen.
@@ -363,6 +411,16 @@ impl HouseRules {
                 "Remboursement après",
                 format!("{} %", self.late_refund_percent),
             ),
+            ("Paiement hors ligne accepté", yes_no(self.offline_deposit)),
+            (
+                "Dates gardées pendant le paiement",
+                format!("{} minutes", self.payment_hold_minutes),
+            ),
+            (
+                "Virement en dernière minute",
+                yes_no(self.last_minute_transfer),
+            ),
+            ("Délai du virement", days(self.transfer_days)),
         ]
     }
 
@@ -481,6 +539,10 @@ mod tests {
             free_cancellation_days: 30,
             early_refund_percent: 100,
             late_refund_percent: 0,
+            offline_deposit: true,
+            payment_hold_minutes: 30,
+            last_minute_transfer: true,
+            transfer_days: 3,
         }
     }
 

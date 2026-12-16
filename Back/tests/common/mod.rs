@@ -2,6 +2,8 @@
 //! Docker), the full router and HTTP helpers.
 #![allow(clippy::unwrap_used, clippy::missing_panics_doc, dead_code)] // each test file uses part of it
 
+pub mod fake_stripe;
+
 use std::net::SocketAddr;
 
 use axum::body::Body;
@@ -14,7 +16,7 @@ use gite_api::application::contact::ContactService;
 use gite_api::application::media::MediaSettings;
 use gite_api::application::messaging::MessagingService;
 use gite_api::application::reviews::ReviewService;
-use gite_api::config::{BookingConfig, ContactConfig, PaymentProvider};
+use gite_api::config::{BookingConfig, ContactConfig, PaymentProvider, Secret, StripeConfig};
 use gite_api::domain::auth::{Password, SessionPolicy};
 use gite_api::domain::media::{ImageSettings, UploadLimits};
 use gite_api::http::router;
@@ -59,13 +61,27 @@ impl TestApp {
     /// Starts `MariaDB`, applies the migrations (with the seed pages) and creates the owner;
     /// emails and SMS are kept in memory.
     pub async fn start() -> Self {
+        Self::start_paying(PaymentProvider::None).await
+    }
+
+    /// Same as [`TestApp::start`], paid online at the Stripe playing at `address` (F027).
+    pub async fn start_with_stripe(address: &str) -> Self {
+        Self::start_paying(PaymentProvider::Stripe(StripeConfig {
+            secret_key: Secret::new(fake_stripe::SECRET_KEY),
+            webhook_secret: Some(Secret::new(fake_stripe::WEBHOOK_SECRET)),
+            base_url: address.to_owned(),
+        }))
+        .await
+    }
+
+    async fn start_paying(provider: PaymentProvider) -> Self {
         let mailer = MemoryMailer::default();
         let sms = MemorySms::default();
-        let mut app = Self::start_with(Senders {
+        let senders = Senders {
             mailer: Arc::new(mailer.clone()),
             sms: Arc::new(sms.clone()),
-        })
-        .await;
+        };
+        let mut app = Self::start_app(senders, provider).await;
         app.mailer = mailer;
         app.sms = sms;
         app
@@ -73,6 +89,10 @@ impl TestApp {
 
     /// Same as [`TestApp::start`] with the given senders (real SMTP, fake Brevo…).
     pub async fn start_with(senders: Senders) -> Self {
+        Self::start_app(senders, PaymentProvider::None).await
+    }
+
+    async fn start_app(senders: Senders, payment_provider: PaymentProvider) -> Self {
         let container = Mariadb::default().start().await.unwrap();
         let host = container.get_host().await.unwrap();
         let port = container.get_host_port_ipv4(3306).await.unwrap();
@@ -116,7 +136,7 @@ impl TestApp {
                 media,
                 availability_max_days: 400,
                 bookings: BookingConfig {
-                    payment_provider: PaymentProvider::None,
+                    payment_provider,
                     site_url: SITE_URL.to_owned(),
                     max_attempts: 5,
                     attempt_window: Duration::minutes(60),

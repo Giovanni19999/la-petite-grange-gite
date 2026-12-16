@@ -224,6 +224,19 @@ pub enum TemplateKind {
     ReviewWaiting,
     /// To the guest whose review is refused, with the reason (F015).
     ReviewRefused,
+    /// To the guest, once the payment due at booking is received by card, or the whole
+    /// transfer of a last-minute stay is recorded (F009, F027).
+    BookingPaid,
+    /// To the guest who chose the last-minute transfer (F009).
+    TransferWaiting,
+    /// To the guest, the day before the deadline of the transfer (F009).
+    TransferReminder,
+    /// To the owners, when the transfer is not received on its deadline (F009).
+    TransferLate,
+    /// To the guest, after a later payment by card (F027).
+    PaymentThanks,
+    /// To the owners, after a later payment by card (F027).
+    OnlinePayment,
 }
 
 /// A variable a template may use, with the label of its button.
@@ -238,7 +251,7 @@ const fn var(name: &'static str, label: &'static str) -> Variable {
 }
 
 /// Variables every template may use.
-const COMMON: [Variable; 22] = [
+const COMMON: [Variable; 25] = [
     var("voyageur.prenom", "Prénom du voyageur"),
     var("voyageur.nom", "Nom du voyageur"),
     var("sejour.reference", "Référence"),
@@ -247,13 +260,16 @@ const COMMON: [Variable; 22] = [
     var("sejour.nuits", "Nombre de nuits"),
     var("sejour.voyageurs", "Nombre de voyageurs"),
     var("sejour.heure_arrivee", "Heure d'arrivée prévue"),
+    var("sejour.paiement", "Où en est le paiement"),
     var("montants.total", "Prix du séjour"),
+    var("montants.paye", "Déjà payé"),
     var("montants.acompte", "Acompte"),
     var("montants.acompte_echeance", "Échéance de l'acompte"),
     var("montants.solde", "Solde"),
     var("montants.solde_echeance", "Échéance du solde"),
     var("montants.taxe_sejour", "Taxe de séjour"),
     var("montants.reste_a_payer", "Reste à payer"),
+    var("montants.virement_echeance", "Date limite du virement"),
     var("montants.remboursement", "Remboursement prévu"),
     var("regles.annulation", "Conditions d'annulation"),
     var("regles.heure_arrivee", "Arrivée à partir de"),
@@ -317,7 +333,7 @@ pub fn variables_of(code: &str, recipient: Recipient) -> Vec<Variable> {
 }
 
 impl TemplateKind {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 17] = [
         Self::BookingConfirmed,
         Self::NewBooking,
         Self::DepositLate,
@@ -329,6 +345,12 @@ impl TemplateKind {
         Self::NewReview,
         Self::ReviewWaiting,
         Self::ReviewRefused,
+        Self::BookingPaid,
+        Self::TransferWaiting,
+        Self::TransferReminder,
+        Self::TransferLate,
+        Self::PaymentThanks,
+        Self::OnlinePayment,
     ];
 
     /// Stored name.
@@ -346,6 +368,12 @@ impl TemplateKind {
             Self::NewReview => "new_review",
             Self::ReviewWaiting => "review_waiting",
             Self::ReviewRefused => "review_refused",
+            Self::BookingPaid => "booking_paid",
+            Self::TransferWaiting => "transfer_waiting",
+            Self::TransferReminder => "transfer_reminder",
+            Self::TransferLate => "transfer_late",
+            Self::PaymentThanks => "payment_thanks",
+            Self::OnlinePayment => "online_payment",
         }
     }
 
@@ -361,13 +389,19 @@ impl TemplateKind {
             | Self::BalanceReminder
             | Self::BookingCancelled
             | Self::ContactReceived
-            | Self::ReviewRefused => Recipient::Guest,
+            | Self::ReviewRefused
+            | Self::BookingPaid
+            | Self::TransferWaiting
+            | Self::TransferReminder
+            | Self::PaymentThanks => Recipient::Guest,
             Self::NewBooking
             | Self::DepositLate
             | Self::BalanceLate
             | Self::ContactMessage
             | Self::NewReview
-            | Self::ReviewWaiting => Recipient::Owners,
+            | Self::ReviewWaiting
+            | Self::TransferLate
+            | Self::OnlinePayment => Recipient::Owners,
         }
     }
 }

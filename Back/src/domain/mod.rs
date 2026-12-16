@@ -15,6 +15,7 @@ pub mod messaging;
 pub mod offers;
 
 pub mod page;
+pub mod payment;
 pub mod pricing;
 pub mod quote;
 pub mod review;

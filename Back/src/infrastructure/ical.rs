@@ -378,8 +378,8 @@ impl IcalRepository for MariaDbIcal {
         Box::pin(async move {
             let rows: Vec<RangeRow> = sqlx::query_as(
                 "SELECT arrival AS start_date, departure AS end_date FROM bookings \
-                 WHERE cottage_id = ? AND status IN ('en_paiement', 'confirmee', 'acompte_recu', \
-                 'soldee') AND arrival < ? AND departure > ? \
+                 WHERE cottage_id = ? AND status NOT IN ('annulee', \
+                 'paiement_abandonne') AND arrival < ? AND departure > ? \
                  UNION ALL SELECT start_date, COALESCE(end_date, ?) FROM blocked_periods \
                  WHERE cottage_id = ? AND start_date < ? AND (end_date IS NULL OR end_date > ?) \
                  UNION ALL SELECT start_date, end_date FROM imported_stays \
@@ -454,8 +454,8 @@ impl IcalRepository for MariaDbIcal {
             let rows: Vec<ExportRow> = sqlx::query_as(
                 "SELECT CONCAT('booking-', id, '@la-petite-grange') AS uid, \
                  arrival AS start_date, departure AS end_date FROM bookings \
-                 WHERE cottage_id = ? AND status IN ('en_paiement', 'confirmee', 'acompte_recu', \
-                 'soldee') AND departure > ? \
+                 WHERE cottage_id = ? AND status NOT IN ('annulee', \
+                 'paiement_abandonne') AND departure > ? \
                  UNION ALL SELECT CONCAT('period-', id, '@la-petite-grange'), start_date, \
                  COALESCE(end_date, ?) FROM blocked_periods \
                  WHERE cottage_id = ? AND (end_date IS NULL OR end_date > ?) AND start_date < ? \

@@ -14,7 +14,7 @@ use crate::app_state::AppState;
 use crate::application::admin_accounts::AdminAccounts;
 use crate::application::auth::{AuthPorts, AuthService, LoginThrottle};
 use crate::application::bookings::{
-    BookingPorts, BookingService, BookingServices, BookingSettings, NoPayment, PaymentGateway,
+    BookingPorts, BookingService, BookingServices, BookingSettings,
 };
 use crate::application::calendar::{CalendarPorts, CalendarService};
 use crate::application::contact::{ContactService, ContactSettings};
@@ -24,6 +24,7 @@ use crate::application::media::{MediaPorts, MediaService, MediaSettings};
 use crate::application::messaging::{DocumentStore, Mailer, MessagingService, SmsSender};
 use crate::application::offers::OffersService;
 use crate::application::pages::PageService;
+use crate::application::payment_gateway::{NoPayment, PaymentGateway};
 use crate::application::pricing::{PricingPorts, PricingService};
 use crate::application::quote::QuoteService;
 use crate::application::reviews::{ReviewPorts, ReviewService};
@@ -50,6 +51,7 @@ use crate::infrastructure::pricing::MariaDbPricing;
 use crate::infrastructure::reviews::MariaDbReviews;
 use crate::infrastructure::sms::{BrevoSms, NoSms};
 use crate::infrastructure::smtp::SmtpMailer;
+use crate::infrastructure::stripe::StripeGateway;
 use crate::infrastructure::templates::MariaDbTemplates;
 
 /// Providers of the email and SMS sending (F025, ADR-0019).
@@ -244,8 +246,25 @@ pub fn calendar_service(pool: &MySqlPool, availability_max_days: u32) -> Calenda
 
 /// How often late deposits are looked for (F007).
 const DEPOSIT_CHECK: Duration = Duration::from_secs(3600);
-/// How often the iCal feeds whose interval has passed are looked for (F014).
+/// How often the iCal feeds whose interval has passed (F014), the payments by card (F027) and
+/// the last-minute transfers (F009) are looked for.
 const ICAL_CHECK: Duration = Duration::from_secs(60);
+
+/// Payments by card waiting for an answer of the provider (F027) and last-minute transfers
+/// (F009).
+async fn settle_bookings(bookings: &BookingService) {
+    let now = time::OffsetDateTime::now_utc();
+    match bookings.settle_payments(now).await {
+        Ok(0) => {}
+        Ok(count) => tracing::info!(count, "online payments settled"),
+        Err(error) => tracing::error!(%error, "cannot settle the online payments"),
+    }
+    match bookings.follow_transfers(now).await {
+        Ok(0) => {}
+        Ok(count) => tracing::info!(count, "last-minute transfers followed"),
+        Err(error) => tracing::error!(%error, "cannot follow the last-minute transfers"),
+    }
+}
 
 /// Background task: marks the messages interrupted by a stop `to_check`, then sends the due
 /// messages every `interval`, reads the iCal feeds that are due, looks for late
@@ -277,6 +296,7 @@ pub fn spawn_message_worker(
                 if let Err(error) = ical.sync_due().await {
                     tracing::error!(%error, "iCal reading round failed");
                 }
+                settle_bookings(&bookings).await;
                 match bookings.send_scheduled().await {
                     Ok(0) => {}
                     Ok(count) => tracing::info!(count, "scheduled messages queued"),
@@ -331,6 +351,14 @@ pub fn ical_service(
         Arc::new(SystemClock),
         site_url,
     )))
+}
+
+/// The configured payment provider (ADR-0006).
+fn payment_gateway(provider: &PaymentProvider) -> anyhow::Result<Arc<dyn PaymentGateway>> {
+    Ok(match provider {
+        PaymentProvider::None => Arc::new(NoPayment),
+        PaymentProvider::Stripe(config) => Arc::new(StripeGateway::new(config)?),
+    })
 }
 
 /// Builds the contact form (F017) backed by `MariaDB`.
@@ -457,15 +485,14 @@ pub fn app_state(
     ));
     let ical = ical_service(pool, messaging.clone(), &settings.bookings.site_url)?;
     let bookings_db = Arc::new(MariaDbBookings::new(pool.clone()));
-    let payments: Arc<dyn PaymentGateway> = match settings.bookings.payment_provider {
-        PaymentProvider::None => Arc::new(NoPayment),
-    };
+    let payments = payment_gateway(&settings.bookings.payment_provider)?;
     let bookings = Arc::new(BookingService::new(
         BookingPorts {
             bookings: bookings_db.clone(),
             payment_info: bookings_db.clone(),
             terms: bookings_db.clone(),
-            attempts: bookings_db,
+            attempts: bookings_db.clone(),
+            online: bookings_db,
             documents,
             payments,
             cottages: Arc::new(MariaDbCottages::new(pool.clone())),

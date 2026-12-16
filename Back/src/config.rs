@@ -113,11 +113,25 @@ pub struct MessagingConfig {
     pub worker_interval_seconds: u32,
 }
 
-/// Online payment provider (ADR-0006), chosen by `PAYMENT_PROVIDER`. Only `none` exists
-/// while the owners have not chosen one: bookings are paid offline (ADR-0020).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Online payment provider (ADR-0006), chosen by `PAYMENT_PROVIDER`.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PaymentProvider {
+    /// Bookings are paid offline (ADR-0020).
     None,
+    /// Stripe Checkout (ADR-0024).
+    Stripe(StripeConfig),
+}
+
+/// Stripe keys (ADR-0024), checked against `PAYMENT_MODE`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StripeConfig {
+    /// `STRIPE_SECRET_KEY` or the content of `STRIPE_SECRET_KEY_FILE`.
+    pub secret_key: Secret,
+    /// `STRIPE_WEBHOOK_SECRET` or the content of `STRIPE_WEBHOOK_SECRET_FILE`; may only be
+    /// missing in sandbox mode.
+    pub webhook_secret: Option<Secret>,
+    /// `https://api.stripe.com` except in tests.
+    pub base_url: String,
 }
 
 /// Technical settings of the direct bookings (F007).
@@ -202,6 +216,8 @@ mod defaults {
     pub const BREVO_API_URL: &str = "https://api.brevo.com";
     pub const MESSAGE_WORKER_SECONDS: &str = "10";
     pub const PAYMENT_PROVIDER: &str = "none";
+    pub const PAYMENT_MODE: &str = "sandbox";
+    pub const STRIPE_API_URL: &str = "https://api.stripe.com";
     pub const SITE_URL: &str = "http://localhost:4200";
     pub const BOOKING_MAX_ATTEMPTS: &str = "5";
     pub const BOOKING_WINDOW_MINUTES: &str = "60";
@@ -409,15 +425,63 @@ fn messaging_config(
     })
 }
 
+/// Stripe keys (F027, ADR-0024): a key of the other mode is refused, so that a test never
+/// takes real money and the real site never takes test cards.
+fn stripe_config(lookup: &impl Fn(&str) -> Option<String>) -> Result<StripeConfig, ConfigError> {
+    let live = match optional(lookup, "PAYMENT_MODE", defaults::PAYMENT_MODE).as_str() {
+        "sandbox" => false,
+        "live" => true,
+        other => {
+            return Err(ConfigError::Invalid {
+                variable: "PAYMENT_MODE",
+                reason: format!("\"{other}\" is not one of: sandbox, live"),
+            });
+        }
+    };
+    let secret_key = secret(lookup, "STRIPE_SECRET_KEY", "STRIPE_SECRET_KEY_FILE")?
+        .ok_or(ConfigError::Missing("STRIPE_SECRET_KEY"))?;
+    let (prefixes, mode) = if live {
+        (["sk_live_", "rk_live_"], "live")
+    } else {
+        (["sk_test_", "rk_test_"], "sandbox")
+    };
+    if !prefixes
+        .iter()
+        .any(|prefix| secret_key.expose().starts_with(prefix))
+    {
+        return Err(ConfigError::Invalid {
+            variable: "STRIPE_SECRET_KEY",
+            reason: format!(
+                "not a {mode} key (PAYMENT_MODE={mode} needs {} or {})",
+                prefixes[0], prefixes[1]
+            ),
+        });
+    }
+    let webhook_secret = secret(
+        lookup,
+        "STRIPE_WEBHOOK_SECRET",
+        "STRIPE_WEBHOOK_SECRET_FILE",
+    )?;
+    if live && webhook_secret.is_none() {
+        return Err(ConfigError::Missing("STRIPE_WEBHOOK_SECRET"));
+    }
+    Ok(StripeConfig {
+        secret_key,
+        webhook_secret,
+        base_url: optional(lookup, "STRIPE_API_URL", defaults::STRIPE_API_URL),
+    })
+}
+
 /// Direct bookings (F007, ADR-0020): payment provider, site address, rate limit.
 fn booking_config(lookup: &impl Fn(&str) -> Option<String>) -> Result<BookingConfig, ConfigError> {
     let payment_provider =
         match optional(lookup, "PAYMENT_PROVIDER", defaults::PAYMENT_PROVIDER).as_str() {
             "none" => PaymentProvider::None,
+            "stripe" => PaymentProvider::Stripe(stripe_config(lookup)?),
             other => {
                 return Err(ConfigError::Invalid {
                     variable: "PAYMENT_PROVIDER",
-                    reason: format!("\"{other}\" is not one of: none"),
+                    reason: format!("\"{other}\" is not one of: none, stripe"),
                 });
             }
         };
@@ -562,14 +626,69 @@ mod tests {
     }
 
     #[test]
+    fn f027_s11_stripe_keys_must_match_the_mode() {
+        let config = |extra: &[(&'static str, &'static str)]| {
+            let mut pairs = VALID.to_vec();
+            pairs.push(("PAYMENT_PROVIDER", "stripe"));
+            pairs.extend(extra);
+            Config::from_lookup(lookup_from(&pairs))
+        };
+        let sandbox = config(&[("STRIPE_SECRET_KEY", "sk_test_only")]).unwrap();
+        let PaymentProvider::Stripe(stripe) = &sandbox.bookings.payment_provider else {
+            unreachable!("stripe is configured");
+        };
+        assert_eq!(stripe.webhook_secret, None);
+        assert_eq!(stripe.base_url, "https://api.stripe.com");
+        assert!(!format!("{sandbox:?}").contains("sk_test_only"));
+
+        assert_eq!(
+            config(&[]).unwrap_err(),
+            ConfigError::Missing("STRIPE_SECRET_KEY")
+        );
+        for wrong in [
+            vec![("STRIPE_SECRET_KEY", "sk_live_only")],
+            vec![("STRIPE_SECRET_KEY", "pk_test_only")],
+            vec![
+                ("PAYMENT_MODE", "live"),
+                ("STRIPE_SECRET_KEY", "sk_test_only"),
+            ],
+        ] {
+            let error = config(&wrong).unwrap_err();
+            assert!(
+                matches!(
+                    error,
+                    ConfigError::Invalid {
+                        variable: "STRIPE_SECRET_KEY",
+                        ..
+                    }
+                ),
+                "{error}"
+            );
+            assert!(
+                !error.to_string().contains("only"),
+                "the key is never shown"
+            );
+        }
+        let live = [
+            ("PAYMENT_MODE", "live"),
+            ("STRIPE_SECRET_KEY", "rk_live_only"),
+        ];
+        assert_eq!(
+            config(&live).unwrap_err(),
+            ConfigError::Missing("STRIPE_WEBHOOK_SECRET")
+        );
+        assert!(config(&[live[0], live[1], ("STRIPE_WEBHOOK_SECRET", "whsec_only")]).is_ok());
+    }
+
+    #[test]
     fn f007_unknown_payment_provider_stops_the_api() {
         let mut pairs = VALID.to_vec();
-        pairs.push(("PAYMENT_PROVIDER", "stripe"));
+        pairs.push(("PAYMENT_PROVIDER", "bitcoin"));
         assert_eq!(
             Config::from_lookup(lookup_from(&pairs)).unwrap_err(),
             ConfigError::Invalid {
                 variable: "PAYMENT_PROVIDER",
-                reason: "\"stripe\" is not one of: none".to_owned(),
+                reason: "\"bitcoin\" is not one of: none, stripe".to_owned(),
             }
         );
         let mut pairs = VALID.to_vec();
