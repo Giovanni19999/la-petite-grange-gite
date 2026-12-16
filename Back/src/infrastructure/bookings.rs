@@ -17,7 +17,7 @@ use crate::application::messaging::QueuedMessage;
 use crate::domain::booking::{BookingStatus, CancelledBy, Guest, PaymentMode, reference};
 use crate::domain::calendar::DateRange;
 use crate::domain::page::{Lang, Localized};
-use crate::infrastructure::messaging::{booking_messages, insert_message};
+use crate::infrastructure::messaging::{Origin, booking_messages, insert_message};
 
 fn to_db(value: OffsetDateTime) -> PrimitiveDateTime {
     let utc = value.to_offset(UtcOffset::UTC);
@@ -328,7 +328,7 @@ impl BookingRepository for MariaDbBookings {
             .await?;
             let created = created_booking(booking, id, reference);
             for message in compose(&created)? {
-                insert_message(&mut *tx, &message, booking.created_at, Some(id)).await?;
+                insert_message(&mut *tx, &message, booking.created_at, Origin::Booking(id)).await?;
             }
             tx.commit().await.context("cannot commit the booking")?;
             Ok(CreateOutcome::Created(Box::new(created)))
@@ -542,7 +542,7 @@ impl BookingRepository for MariaDbBookings {
             }
             insert_event(&mut *tx, id, event).await?;
             for message in messages {
-                insert_message(&mut *tx, message, event.at, Some(id)).await?;
+                insert_message(&mut *tx, message, event.at, Origin::Booking(id)).await?;
             }
             tx.commit()
                 .await
@@ -632,7 +632,7 @@ impl BookingRepository for MariaDbBookings {
             .context("cannot change the booking")?;
             insert_event(&mut *tx, id, event).await?;
             for message in messages {
-                insert_message(&mut *tx, message, event.at, Some(id)).await?;
+                insert_message(&mut *tx, message, event.at, Origin::Booking(id)).await?;
             }
             tx.commit().await.context("cannot commit the change")?;
             Ok(())
@@ -703,7 +703,7 @@ impl BookingRepository for MariaDbBookings {
                 .context("cannot start a transaction")?;
             let mut new = false;
             for message in messages {
-                new |= insert_message(&mut *tx, message, event.at, Some(id)).await?;
+                new |= insert_message(&mut *tx, message, event.at, Origin::Booking(id)).await?;
             }
             if new {
                 insert_event(&mut *tx, id, event).await?;
@@ -780,7 +780,7 @@ impl BookingRepository for MariaDbBookings {
             }
             insert_event(&mut *tx, id, event).await?;
             for message in messages {
-                insert_message(&mut *tx, message, event.at, Some(id)).await?;
+                insert_message(&mut *tx, message, event.at, Origin::Booking(id)).await?;
             }
             tx.commit()
                 .await
@@ -815,7 +815,7 @@ impl BookingRepository for MariaDbBookings {
             }
             insert_event(&mut *tx, id, event).await?;
             for message in messages {
-                insert_message(&mut *tx, message, event.at, Some(id)).await?;
+                insert_message(&mut *tx, message, event.at, Origin::Booking(id)).await?;
             }
             tx.commit()
                 .await
@@ -882,7 +882,7 @@ impl BookingRepository for MariaDbBookings {
             }
             insert_event(&mut *tx, id, event).await?;
             for message in messages {
-                insert_message(&mut *tx, message, event.at, Some(id)).await?;
+                insert_message(&mut *tx, message, event.at, Origin::Booking(id)).await?;
             }
             tx.commit()
                 .await

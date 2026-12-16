@@ -68,7 +68,15 @@ impl SmtpMailer {
             .from(from)
             .to(to)
             .subject(email.subject.clone());
-        if let Some(reply_to) = &smtp.reply_to {
+        // A visitor's address the library refuses must not block the owners' notification
+        // (F017): the address of the settings is used, theirs is in the text.
+        let own = email
+            .reply_to
+            .as_deref()
+            .and_then(|address| mailbox("", address));
+        if let Some(reply_to) = own {
+            builder = builder.reply_to(reply_to);
+        } else if let Some(reply_to) = &smtp.reply_to {
             builder = builder.reply_to(mailbox("", reply_to).ok_or(SendError::SenderRefused)?);
         }
         let body = match &email.html {

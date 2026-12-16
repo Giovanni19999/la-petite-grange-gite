@@ -14,6 +14,7 @@ use crate::domain::house_rules::Weekdays;
 use crate::domain::page::Lang;
 use crate::domain::quote::StayRequest;
 use crate::http::error::ApiError;
+use crate::http::pages::public_path;
 
 /// Public routes: `/api/calendar` and `/api/quote`.
 pub fn public_routes() -> Router<AppState> {
@@ -151,10 +152,12 @@ pub struct QuoteResponse {
     balance_due: Option<Date>,
     /// Paid on arrival, apart from the stay total.
     tourist_tax: u64,
+    /// Address of the page with the contact form (F017); `null` when there is none.
+    contact_path: Option<String>,
 }
 
 impl QuoteResponse {
-    fn new(result: QuoteResult, lang: Lang) -> Self {
+    fn new(result: QuoteResult, contact_path: Option<String>, lang: Lang) -> Self {
         let quote = result.quote;
         Self {
             nights: quote.nights,
@@ -181,6 +184,7 @@ impl QuoteResponse {
             balance: quote.balance,
             balance_due: quote.balance_due,
             tourist_tax: quote.tourist_tax,
+            contact_path,
         }
     }
 }
@@ -200,5 +204,10 @@ async fn quote(
             options: request.options,
         })
         .await?;
-    Ok(Json(QuoteResponse::new(result, request.lang)))
+    let contact_path = state
+        .pages
+        .contact_page()
+        .await?
+        .map(|page| public_path(&page.content, page.is_home, request.lang));
+    Ok(Json(QuoteResponse::new(result, contact_path, request.lang)))
 }

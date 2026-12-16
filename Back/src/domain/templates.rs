@@ -53,8 +53,8 @@ impl Recipient {
         }
     }
 
-    /// Variables the texts may use, in the order of the buttons; the owners also see the
-    /// guest's contact details.
+    /// Variables the texts about a booking may use, in the order of the buttons; the owners
+    /// also see the guest's contact details.
     #[must_use]
     pub fn variables(self) -> Vec<Variable> {
         let mut variables = COMMON.to_vec();
@@ -214,6 +214,10 @@ pub enum TemplateKind {
     BalanceLate,
     /// To the guest, when the owners cancel the booking and tick "tell the guest" (F010).
     BookingCancelled,
+    /// To the visitor, as soon as their contact message is received (F017).
+    ContactReceived,
+    /// To the owners, as soon as a contact message is received (F017).
+    ContactMessage,
 }
 
 /// A variable a template may use, with the label of its button.
@@ -260,14 +264,40 @@ const OWNERS_ONLY: [Variable; 4] = [
     var("lien_admin", "Lien vers la réservation (admin)"),
 ];
 
+/// Variables of the contact form templates (F017).
+const CONTACT: [Variable; 2] = [
+    var("visiteur.nom", "Nom du visiteur"),
+    var("visiteur.dates", "Dates souhaitées"),
+];
+
+/// Variables of the owners' contact template only: the acknowledgement never repeats the
+/// visitor's text, or the form could send it to a third party.
+const CONTACT_OWNERS_ONLY: [Variable; 3] = [
+    var("visiteur.email", "E-mail du visiteur"),
+    var("visiteur.message", "Message du visiteur"),
+    var("lien_admin", "Lien vers les messages reçus (admin)"),
+];
+
+/// Variables the template `code` may use, in the order of the buttons.
+#[must_use]
+pub fn variables_of(code: &str, recipient: Recipient) -> Vec<Variable> {
+    match TemplateKind::parse(code) {
+        Some(TemplateKind::ContactReceived) => CONTACT.to_vec(),
+        Some(TemplateKind::ContactMessage) => [&CONTACT[..], &CONTACT_OWNERS_ONLY].concat(),
+        _ => recipient.variables(),
+    }
+}
+
 impl TemplateKind {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 8] = [
         Self::BookingConfirmed,
         Self::NewBooking,
         Self::DepositLate,
         Self::BalanceReminder,
         Self::BalanceLate,
         Self::BookingCancelled,
+        Self::ContactReceived,
+        Self::ContactMessage,
     ];
 
     /// Stored name.
@@ -280,6 +310,8 @@ impl TemplateKind {
             Self::BalanceReminder => "balance_reminder",
             Self::BalanceLate => "balance_late",
             Self::BookingCancelled => "cancellation",
+            Self::ContactReceived => "contact_received",
+            Self::ContactMessage => "contact_message",
         }
     }
 
@@ -291,10 +323,13 @@ impl TemplateKind {
     #[must_use]
     pub fn recipient(self) -> Recipient {
         match self {
-            Self::BookingConfirmed | Self::BalanceReminder | Self::BookingCancelled => {
-                Recipient::Guest
+            Self::BookingConfirmed
+            | Self::BalanceReminder
+            | Self::BookingCancelled
+            | Self::ContactReceived => Recipient::Guest,
+            Self::NewBooking | Self::DepositLate | Self::BalanceLate | Self::ContactMessage => {
+                Recipient::Owners
             }
-            Self::NewBooking | Self::DepositLate | Self::BalanceLate => Recipient::Owners,
         }
     }
 }
@@ -368,13 +403,12 @@ fn excerpt(text: &str) -> String {
 ///
 /// Every problem found.
 pub fn check(
-    recipient: Recipient,
+    allowed: &[Variable],
     channel: Channel,
     subject: &str,
     body: &str,
 ) -> Result<(), Vec<TemplateError>> {
     let mut errors = Vec::new();
-    let allowed = recipient.variables();
     let limit = match channel {
         Channel::Email => MAX_BODY,
         Channel::Sms => MAX_SMS,
@@ -445,7 +479,15 @@ impl MessageValues {
             }
         };
         for (name, text) in &self.texts {
-            put(name, Value::from(text.as_str()));
+            put(
+                name,
+                if html && text.contains('\n') {
+                    // A message typed on several lines keeps them in an email.
+                    Value::from_safe_string(escape(text).replace('\n', "<br>"))
+                } else {
+                    Value::from(text.as_str())
+                },
+            );
         }
         put(
             PAYMENT,
@@ -620,7 +662,7 @@ mod tests {
     #[test]
     fn f007_s12_unknown_variable_is_refused_by_name() {
         let errors = check(
-            Recipient::Guest,
+            &Recipient::Guest.variables(),
             Channel::Email,
             "Réservation {{ sejour.reference }}",
             "<p>Bonjour {{ voyageur.prenon }}, {{voyageur.prenom}}</p>",
@@ -635,7 +677,7 @@ mod tests {
     #[test]
     fn owners_variables_are_refused_in_guest_templates() {
         let errors = check(
-            Recipient::Guest,
+            &Recipient::Guest.variables(),
             Channel::Sms,
             "",
             "{{ voyageur.telephone }}",
@@ -649,7 +691,7 @@ mod tests {
         );
         assert!(
             check(
-                Recipient::Owners,
+                &Recipient::Owners.variables(),
                 Channel::Sms,
                 "",
                 "{{ voyageur.telephone }}"
@@ -668,7 +710,7 @@ mod tests {
             "{# comment #}",
             "{{ voyageur.prenom",
         ] {
-            let errors = check(Recipient::Owners, Channel::Sms, "", body).unwrap_err();
+            let errors = check(&Recipient::Owners.variables(), Channel::Sms, "", body).unwrap_err();
             assert!(
                 matches!(errors[0], TemplateError::Syntax(_)),
                 "{body}: {errors:?}"
@@ -678,9 +720,15 @@ mod tests {
 
     #[test]
     fn an_email_with_a_body_needs_a_subject() {
-        let errors = check(Recipient::Owners, Channel::Email, " ", "<p>x</p>").unwrap_err();
+        let errors = check(
+            &Recipient::Owners.variables(),
+            Channel::Email,
+            " ",
+            "<p>x</p>",
+        )
+        .unwrap_err();
         assert_eq!(errors, vec![TemplateError::SubjectMissing]);
-        assert!(check(Recipient::Owners, Channel::Email, "", "").is_ok());
+        assert!(check(&Recipient::Owners.variables(), Channel::Email, "", "").is_ok());
     }
 
     #[test]
@@ -702,6 +750,34 @@ mod tests {
         )
         .unwrap();
         assert_eq!(text, "Léa <script> : Virement & chèque");
+    }
+
+    #[test]
+    fn f017_lines_are_kept_and_escaped_in_emails() {
+        let mut values = values();
+        values
+            .texts
+            .insert("visiteur.message", "Un <b>\nDeux".to_owned());
+        assert_eq!(
+            render("<p>{{ visiteur.message }}</p>", &values, true).unwrap(),
+            "<p>Un &lt;b&gt;<br>Deux</p>"
+        );
+        assert_eq!(
+            render("{{ visiteur.message }}", &values, false).unwrap(),
+            "Un <b>\nDeux"
+        );
+    }
+
+    #[test]
+    fn f017_the_acknowledgement_cannot_repeat_the_message() {
+        let allowed = |code: &str, recipient| {
+            variables_of(code, recipient)
+                .iter()
+                .any(|variable| variable.name == "visiteur.message")
+        };
+        assert!(!allowed("contact_received", Recipient::Guest));
+        assert!(allowed("contact_message", Recipient::Owners));
+        assert!(!allowed("new_booking", Recipient::Owners));
     }
 
     #[test]

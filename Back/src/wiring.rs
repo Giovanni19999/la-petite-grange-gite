@@ -17,6 +17,7 @@ use crate::application::bookings::{
     BookingPorts, BookingService, BookingServices, BookingSettings, NoPayment, PaymentGateway,
 };
 use crate::application::calendar::{CalendarPorts, CalendarService};
+use crate::application::contact::{ContactService, ContactSettings};
 use crate::application::house_rules::HouseRulesService;
 use crate::application::ical::IcalService;
 use crate::application::media::{MediaPorts, MediaService, MediaSettings};
@@ -26,13 +27,14 @@ use crate::application::pages::PageService;
 use crate::application::pricing::{PricingPorts, PricingService};
 use crate::application::quote::QuoteService;
 use crate::application::templates::TemplatesService;
-use crate::config::{BookingConfig, Config, PaymentProvider, SmsProvider};
+use crate::config::{BookingConfig, Config, ContactConfig, PaymentProvider, SmsProvider};
 use crate::domain::auth::SessionPolicy;
 use crate::infrastructure::auth::{
     Argon2Hasher, MariaDbSessions, MariaDbUsers, OsRandom, SystemClock,
 };
 use crate::infrastructure::bookings::MariaDbBookings;
 use crate::infrastructure::calendar::{MariaDbBlockedPeriods, MariaDbCottages};
+use crate::infrastructure::contact::MariaDbContact;
 use crate::infrastructure::documents::FsDocuments;
 use crate::infrastructure::house_rules::MariaDbHouseRules;
 use crate::infrastructure::ical::{HttpFeeds, MariaDbIcal};
@@ -148,6 +150,7 @@ impl Infrastructure {
             state.messaging.clone(),
             state.bookings.clone(),
             state.ical.clone(),
+            state.contact.clone(),
             Duration::from_secs(u64::from(self.config.messaging.worker_interval_seconds)),
         )
     }
@@ -242,13 +245,14 @@ const DEPOSIT_CHECK: Duration = Duration::from_secs(3600);
 const ICAL_CHECK: Duration = Duration::from_secs(60);
 
 /// Background task: marks the messages interrupted by a stop `to_check`, then sends the due
-/// messages every `interval`, reads the iCal feeds that are due and looks for late deposits
-/// every hour, until aborted.
+/// messages every `interval`, reads the iCal feeds that are due, looks for late deposits and
+/// forgets the old contact messages every hour, until aborted.
 #[must_use]
 pub fn spawn_message_worker(
     messaging: Arc<MessagingService>,
     bookings: Arc<BookingService>,
     ical: Arc<IcalService>,
+    contact: Arc<ContactService>,
     interval: Duration,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
@@ -286,6 +290,11 @@ pub fn spawn_message_worker(
                     Ok(count) => tracing::info!(count, "balance reminders and alerts recorded"),
                     Err(error) => tracing::error!(%error, "cannot look for balances to remind"),
                 }
+                match contact.forget_old().await {
+                    Ok(0) => {}
+                    Ok(count) => tracing::info!(count, "old contact messages deleted"),
+                    Err(error) => tracing::error!(%error, "cannot delete the old contact messages"),
+                }
             }
             if let Err(error) = messaging.process_due().await {
                 tracing::error!(%error, "message sending round failed");
@@ -314,6 +323,27 @@ pub fn ical_service(
     )))
 }
 
+/// Builds the contact form (F017) backed by `MariaDB`.
+fn contact_service(
+    pool: &MySqlPool,
+    messaging: Arc<MessagingService>,
+    templates: Arc<TemplatesService>,
+    settings: &StateSettings,
+) -> Arc<ContactService> {
+    Arc::new(ContactService::new(
+        Arc::new(MariaDbContact::new(pool.clone())),
+        Arc::new(MariaDbCottages::new(pool.clone())),
+        messaging,
+        templates,
+        Arc::new(SystemClock),
+        ContactSettings {
+            site_url: settings.bookings.site_url.clone(),
+            max_messages: settings.contact.max_messages,
+            window: settings.contact.window,
+        },
+    ))
+}
+
 /// Technical settings the application state is built from.
 #[derive(Debug, Clone)]
 pub struct StateSettings {
@@ -323,6 +353,7 @@ pub struct StateSettings {
     pub media: MediaSettings,
     pub availability_max_days: u32,
     pub bookings: BookingConfig,
+    pub contact: ContactConfig,
 }
 
 impl StateSettings {
@@ -335,6 +366,7 @@ impl StateSettings {
             media: config.media.clone(),
             availability_max_days: config.availability_max_days,
             bookings: config.bookings.clone(),
+            contact: config.contact,
         }
     }
 }
@@ -422,6 +454,7 @@ pub fn app_state(
             attempt_window: settings.bookings.attempt_window,
         },
     ));
+    let contact = contact_service(pool, messaging.clone(), templates.clone(), settings);
     Ok(AppState {
         database: Arc::new(MariaDbProbe::new(pool.clone())),
         auth: Arc::new(auth_service(pool, settings.policy, settings.throttle)?),
@@ -440,6 +473,7 @@ pub fn app_state(
         templates,
         bookings,
         ical,
+        contact,
         serve_media_dir: None,
         trust_proxy_headers: false,
     })

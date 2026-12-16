@@ -245,6 +245,8 @@ pub enum BlockKind {
         #[serde(default = "default_availability_months")]
         months: u8,
     },
+    /// Contact form (F017).
+    Contact {},
 }
 
 fn align_left() -> Align {
@@ -412,7 +414,8 @@ impl PageContent {
                 }
                 BlockKind::Text { .. }
                 | BlockKind::Columns { .. }
-                | BlockKind::Availability { .. } => Vec::new(),
+                | BlockKind::Availability { .. }
+                | BlockKind::Contact {} => Vec::new(),
             };
             for id in used {
                 if !ids.contains(&id) {
@@ -547,7 +550,8 @@ impl PageContent {
                 BlockKind::Gallery { .. }
                 | BlockKind::Image { .. }
                 | BlockKind::Carousel { .. }
-                | BlockKind::Availability { .. } => {}
+                | BlockKind::Availability { .. }
+                | BlockKind::Contact {} => {}
             }
         }
         self
@@ -590,7 +594,8 @@ impl Block {
             BlockKind::Gallery { .. }
             | BlockKind::Image { .. }
             | BlockKind::Carousel { .. }
-            | BlockKind::Availability { .. } => Vec::new(),
+            | BlockKind::Availability { .. }
+            | BlockKind::Contact {} => Vec::new(),
         }
     }
 }

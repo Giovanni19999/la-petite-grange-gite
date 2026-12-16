@@ -14,7 +14,7 @@ use crate::domain::messaging::{Channel, Content};
 use crate::domain::page::{Lang, sanitize_rich_text};
 use crate::domain::templates::{
     MessageValues, Moment, Recipient, TemplateDefinition, TemplateError, check, check_definition,
-    email_layout, html_to_text, render,
+    email_layout, html_to_text, render, variables_of,
 };
 
 /// A text of a template as stored, with its default text and the settings of its template.
@@ -191,6 +191,7 @@ pub fn email_content(subject: &str, body: &str, layout: &Layout) -> Content {
         text: html_to_text(body),
         html: Some(email_layout(&layout.cottage, body, &layout.site_url)),
         attachments: Vec::new(),
+        reply_to: None,
     }
 }
 
@@ -286,6 +287,7 @@ impl TemplatesService {
 
     /// The subject and body cleaned (HTML sanitised for an email), or every problem.
     fn cleaned(
+        code: &str,
         recipient: Recipient,
         channel: Channel,
         lang: Lang,
@@ -299,7 +301,8 @@ impl TemplatesService {
             Channel::Email => (subject.trim().to_owned(), clean_email_body(body)),
             Channel::Sms => (String::new(), body.trim().to_owned()),
         };
-        check(recipient, channel, &subject, &body).map_err(TemplatesError::Invalid)?;
+        check(&variables_of(code, recipient), channel, &subject, &body)
+            .map_err(TemplatesError::Invalid)?;
         Ok((subject, body))
     }
 
@@ -318,7 +321,8 @@ impl TemplatesService {
         author: UserId,
     ) -> Result<(), TemplatesError> {
         let definition = self.definition(code).await?;
-        let (subject, body) = Self::cleaned(definition.recipient, channel, lang, subject, body)?;
+        let (subject, body) =
+            Self::cleaned(code, definition.recipient, channel, lang, subject, body)?;
         if self
             .templates
             .save(
@@ -517,7 +521,8 @@ impl TemplatesService {
         layout: &Layout,
     ) -> Result<Rendered, TemplatesError> {
         let definition = self.definition(code).await?;
-        let (subject, body) = Self::cleaned(definition.recipient, channel, lang, subject, body)?;
+        let (subject, body) =
+            Self::cleaned(code, definition.recipient, channel, lang, subject, body)?;
         let template = StoredTemplate {
             code: code.to_owned(),
             channel,
@@ -596,6 +601,22 @@ pub fn sample_values(lang: Lang, site_url: &str) -> MessageValues {
         ("regles.heure_depart", "10:00".to_owned()),
         ("lien_suivi", format!("{site}/reservation/exemple")),
         ("lien_admin", format!("{site}/admin/reservations/1")),
+        ("visiteur.nom", "Camille Exemple".to_owned()),
+        ("visiteur.email", "camille@example.test".to_owned()),
+        (
+            "visiteur.dates",
+            pick(
+                "du 10 juillet 2027 au 14 juillet 2027",
+                "from 10 July 2027 to 14 July 2027",
+            ),
+        ),
+        (
+            "visiteur.message",
+            pick(
+                "Bonjour,\nle gîte a-t-il un lit bébé ?",
+                "Hello,\nis there a baby bed?",
+            ),
+        ),
     ];
     MessageValues {
         texts: texts.into_iter().collect(),
@@ -680,6 +701,7 @@ mod tests {
     #[test]
     fn saving_sanitises_the_html_and_refuses_other_languages() {
         let (_, body) = TemplatesService::cleaned(
+            "new_booking",
             Recipient::Owners,
             Channel::Email,
             Lang::Fr,
@@ -690,6 +712,7 @@ mod tests {
         assert_eq!(body, "<p>Hi</p>");
         assert!(matches!(
             TemplatesService::cleaned(
+                "new_booking",
                 Recipient::Owners,
                 Channel::Email,
                 Lang::En,
@@ -704,7 +727,8 @@ mod tests {
     fn previews_have_a_sample_of_every_variable() {
         for lang in Lang::ALL {
             let samples = sample_values(lang, "https://example.test");
-            for variable in Recipient::Owners.variables() {
+            let contact = variables_of("contact_message", Recipient::Owners);
+            for variable in Recipient::Owners.variables().into_iter().chain(contact) {
                 let rendered = render(&format!("{{{{ {} }}}}", variable.name), &samples, false);
                 assert!(
                     rendered.is_ok_and(|text| !text.is_empty()),

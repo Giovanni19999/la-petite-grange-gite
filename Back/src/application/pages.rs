@@ -8,7 +8,7 @@ use time::OffsetDateTime;
 use crate::application::auth::Clock;
 use crate::application::health::BoxFuture;
 use crate::domain::auth::UserId;
-use crate::domain::page::{ChangeSummary, ContentError, Lang, MediaId, PageContent};
+use crate::domain::page::{BlockKind, ChangeSummary, ContentError, Lang, MediaId, PageContent};
 
 /// Identifier of a page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -192,6 +192,31 @@ impl PageService {
             .collect();
         entries.sort_by_key(|entry| (!entry.is_home, entry.content.settings.menu_order));
         Ok(entries)
+    }
+
+    /// First published page (home first, then by menu order) showing a contact form (F017).
+    ///
+    /// # Errors
+    ///
+    /// Infrastructure errors.
+    pub async fn contact_page(&self) -> anyhow::Result<Option<MenuEntry>> {
+        Ok(self
+            .pages
+            .all()
+            .await?
+            .into_iter()
+            .filter_map(|page| {
+                let content = page.published?;
+                content
+                    .blocks
+                    .iter()
+                    .any(|block| block.visible && matches!(block.kind, BlockKind::Contact {}))
+                    .then_some(MenuEntry {
+                        is_home: page.is_home,
+                        content,
+                    })
+            })
+            .min_by_key(|entry| (!entry.is_home, entry.content.settings.menu_order)))
     }
 
     // ----- Admin -----

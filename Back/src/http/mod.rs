@@ -5,6 +5,7 @@
 pub mod auth;
 pub mod bookings;
 pub mod calendar;
+pub mod contact;
 pub mod error;
 pub mod health;
 pub mod house_rules;
@@ -43,6 +44,8 @@ pub fn router(state: AppState) -> Router {
         .nest("/api/admin/payment-info", bookings::payment_routes())
         .nest("/api/admin/templates", templates::admin_routes())
         .nest("/api/admin/ical", ical::admin_routes())
+        .nest("/api/admin/contact-messages", contact::admin_routes())
+        .nest("/api/contact", contact::public_routes())
         .merge(ical::public_routes())
         .merge(bookings::public_routes())
         .merge(quote::public_routes());

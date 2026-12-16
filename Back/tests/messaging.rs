@@ -107,6 +107,7 @@ fn email(key: &str) -> OutgoingMessage {
             text: "Bonjour, votre séjour est confirmé.".to_owned(),
             html: Some("<p>Bonjour, votre séjour est <strong>confirmé</strong>.</p>".to_owned()),
             attachments: Vec::new(),
+            reply_to: None,
         },
     }
 }
@@ -158,6 +159,35 @@ async fn f025_s01_email_sent_through_the_smtp_server() {
     let list = json_body(app.get(&format!("{URL}/messages"), Some(&cookie)).await).await;
     assert_eq!(list[0]["status"], "sent");
     assert_eq!(list[0]["summary"], "Réservation confirmée");
+}
+
+#[tokio::test]
+async fn f017_s02_contact_notification_headers() {
+    let mailpit = Mailpit::start().await;
+    let app = smtp_app(SMTP_PASSWORD).await;
+    let cookie = app.owner_cookie().await;
+    put_settings(&app, &cookie, &settings(&mailpit.host, mailpit.smtp_port)).await;
+
+    let form = json!({
+        "name": "Léa\r\nBcc: victime", "email": "lea@example.test", "message": "Bonjour"
+    });
+    let sent = app.send_json("POST", "/api/contact", None, &form).await;
+    assert_eq!(sent.status(), StatusCode::NO_CONTENT);
+    assert_eq!(app.messaging.process_due().await.unwrap(), 2);
+
+    let messages = mailpit.messages().await;
+    let notification = messages
+        .iter()
+        .find(|message| message["To"][0]["Address"] == "proprio@example.test")
+        .unwrap();
+    // The visitor's address replaces the reply address of the settings.
+    assert_eq!(notification["ReplyTo"].as_array().unwrap().len(), 1);
+    assert_eq!(notification["ReplyTo"][0]["Address"], "lea@example.test");
+    assert_eq!(notification["From"]["Address"], "site@example.test");
+    assert_eq!(notification["To"].as_array().unwrap().len(), 1);
+    assert_eq!(notification["Bcc"], json!([]));
+    assert_eq!(notification["Cc"], json!([]));
+    assert_eq!(notification["Subject"], "Message de Léa Bcc: victime");
 }
 
 #[tokio::test]

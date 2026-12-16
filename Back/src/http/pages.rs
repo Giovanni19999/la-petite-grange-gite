@@ -84,7 +84,7 @@ fn default_lang() -> Lang {
 }
 
 /// Public URL of a page in a language (ADR-0013): French at the root, English under `/en`.
-fn public_path(content: &PageContent, is_home: bool, lang: Lang) -> String {
+pub(crate) fn public_path(content: &PageContent, is_home: bool, lang: Lang) -> String {
     match (lang, is_home) {
         (Lang::Fr, true) => "/".to_owned(),
         (Lang::En, true) => "/en".to_owned(),
@@ -211,6 +211,7 @@ fn public_block(block: &Block, lang: Lang, images: &ImageMap) -> Value {
             "height": height, "autoplay": autoplay, "interval": interval
         }),
         BlockKind::Availability { months } => json!({ "type": "availability", "months": months }),
+        BlockKind::Contact {} => json!({ "type": "contact" }),
     };
     if let Value::Object(map) = &mut value {
         map.insert("id".into(), json!(block.id));

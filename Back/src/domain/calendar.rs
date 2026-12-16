@@ -200,7 +200,13 @@ impl BookingHorizon {
 /// `date` plus `months`, clamped to the last day of the target month (31 Jan + 1 = 28/29 Feb).
 #[must_use]
 pub fn add_months(date: Date, months: u16) -> Date {
-    let total = i32::from(date.month() as u8) - 1 + i32::from(months);
+    shift_months(date, i32::from(months))
+}
+
+/// Same as [`add_months`], backwards too.
+#[must_use]
+pub fn shift_months(date: Date, months: i32) -> Date {
+    let total = i32::from(date.month() as u8) - 1 + months;
     let year = date.year() + total.div_euclid(12);
     let month = Month::try_from(u8::try_from(total.rem_euclid(12) + 1).unwrap_or(1))
         .unwrap_or(Month::January);

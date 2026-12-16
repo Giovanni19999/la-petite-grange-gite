@@ -731,6 +731,7 @@ impl BookingService {
                     ),
                     html: None,
                     attachments: Vec::new(),
+                    reply_to: None,
                 },
             };
             if let Err(error) = self.services.messaging.queue(&message).await {
@@ -992,6 +993,7 @@ impl BookingService {
                     text: text.clone(),
                     html: None,
                     attachments: Vec::new(),
+                    reply_to: None,
                 },
             })
             .collect();

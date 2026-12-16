@@ -244,6 +244,7 @@ fn email(key: String, to: &str, subject: String, text: String) -> OutgoingMessag
             text,
             html: None,
             attachments: Vec::new(),
+            reply_to: None,
         },
     }
 }
