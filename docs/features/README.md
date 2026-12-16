@@ -13,7 +13,7 @@ One sheet per feature, using the [template](000-template.md). A feature is coded
 | [F006](F006-prices-per-period-and-channel.md) | Prices per date range and per channel (listed / net), default price | implemented | 0002, 0003, 0007, 0008, 0010, 0011, 0018 |
 | [F007](F007-instant-booking-with-deposit.md) | Direct booking confirmed at once, deposit paid offline, online payment prepared; editable booking messages | implemented | 0005, 0006, 0010, 0015, 0019, 0020, 0021 |
 | [F008](F008-balance-reminders-auto-cancellation.md) | Balance reminders to the guest, late balance alert, more time granted | implemented | 0010, 0019, 0020, 0021 |
-| [F009](F009-last-minute-booking.md) | Last-minute booking: 100 % online or bank transfer within 3 days | frozen | 0005, 0006, 0010, 0019, 0020, 0021, 0024 |
+| [F009](F009-last-minute-booking.md) | Last-minute booking: 100 % online or bank transfer within 3 days | implemented | 0005, 0006, 0010, 0019, 0020, 0021, 0024 |
 | [F010](F010-cancellation-and-refunds.md) | Cancellation policy, refund due, refunds recorded, guest told | implemented | 0010, 0019, 0020, 0021, 0023 |
 | [F011](F011-tourist-tax.md) | Tourist tax (3-star rate) paid on arrival | draft | 0010 |
 | [F012](F012-vat-and-invoices.md) | VAT ready (disabled by default), invoices | draft | 0010 |
@@ -31,4 +31,4 @@ One sheet per feature, using the [template](000-template.md). A feature is coded
 | [F024](F024-image-and-carousel-blocks.md) | Fixed image or carousel: hero carousel, image and carousel blocks | implemented | 0009, 0017 |
 | [F025](F025-email-and-sms-sending.md) | Email and SMS sending: SMTP server and SMS provider set by the owners | implemented | 0002, 0010, 0019 |
 | [F026](F026-promotions-and-options-by-stay-length.md) | Promotions and options offered by stay length (optional minimum and maximum nights) | implemented | 0008, 0010 |
-| [F027](F027-online-payment.md) | Online payment by card with Stripe: deposit, balance, refunds | frozen | 0005, 0006, 0010, 0019, 0020, 0021, 0024 |
+| [F027](F027-online-payment.md) | Online payment by card with Stripe: deposit, balance, refunds | implemented | 0005, 0006, 0010, 0019, 0020, 0021, 0024 |

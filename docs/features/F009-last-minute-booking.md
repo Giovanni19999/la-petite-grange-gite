@@ -1,7 +1,7 @@
 ---
 id: F009
 title: "Last-minute booking: 100 % online or bank transfer within 3 days"
-status: frozen
+status: implemented
 version: 2
 adr: [ADR-0005, ADR-0006, ADR-0010, ADR-0019, ADR-0020, ADR-0021, ADR-0024]
 ---
@@ -96,7 +96,14 @@ Feature: Last-minute booking
 
 | Scenario | Test |
 |---|---|
-| F009-S01 → S08 | to be filled in when implemented |
+| F009-S01 | `Back/tests/payments.rs::f009_s01_*` |
+| F009-S02 | `Back/src/domain/payment_tests.rs::f009_s02_*`, `Back/tests/payments.rs::f009_s02_*`, `Front/src/app/features/public/booking/booking.page.spec.ts` |
+| F009-S03 | `Back/src/domain/payment_tests.rs::f009_s02_s03_*`, `Back/tests/payments.rs::f009_s01_s03_*` |
+| F009-S04 | `Back/tests/payments.rs::f009_s02_s04_*` |
+| F009-S05 | `Back/src/domain/payment_tests.rs::f009_s05_*`, `Back/tests/payments.rs::f009_s02_s04_s05_*` |
+| F009-S06 | `Back/src/domain/payment_tests.rs::f009_s02_s03_s06_*`, `Back/tests/payments.rs::f009_s01_s03_s06_*` |
+| F009-S07 | `Back/tests/payments.rs::f009_s02_s04_s05_s07_*`, `Front/src/app/features/admin/bookings/bookings.page.spec.ts` |
+| F009-S08 | `Back/src/domain/payment_tests.rs::f009_s08_*`, `Back/tests/payments.rs::f009_s08_*`, `Front/src/app/features/public/booking/booking.page.spec.ts` |
 
 ## Changelog
 

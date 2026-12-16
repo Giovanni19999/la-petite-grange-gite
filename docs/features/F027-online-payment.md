@@ -1,7 +1,7 @@
 ---
 id: F027
 title: "Online payment by card with Stripe"
-status: frozen
+status: implemented
 version: 1
 adr: [ADR-0005, ADR-0006, ADR-0010, ADR-0019, ADR-0020, ADR-0021, ADR-0024]
 ---
@@ -110,7 +110,19 @@ Feature: Online payment
 
 | Scenario | Test |
 |---|---|
-| F027-S01 → S11 | to be filled in when implemented |
+| F027-S01 | `Back/tests/payments.rs::f027_s01_*`, `Front/src/app/features/public/booking/booking.page.spec.ts` |
+| F027-S02 | `Back/tests/payments.rs::f027_s01_s02_*`, `Back/src/infrastructure/stripe_tests.rs::f027_s02_*`, `Front/src/app/features/public/booking/booking.page.spec.ts` |
+| F027-S03 | `Back/tests/payments.rs::f027_s01_s02_s03_*` |
+| F027-S04 | `Back/tests/payments.rs::f027_s04_*`, `Front/src/app/features/public/booking/booking.page.spec.ts` |
+| F027-S05 | `Back/tests/payments.rs::f027_s04_s05_*` |
+| F027-S06 | `Back/tests/payments.rs::f027_s04_s05_s06_*` |
+| F027-S07 | `Back/tests/payments.rs::f027_s07_*` |
+| F027-S08 | `Back/src/domain/payment_tests.rs::f027_s08_*`, `Back/tests/payments.rs::f027_s08_*`, `Front/src/app/features/public/booking/booking.page.spec.ts` |
+| F027-S09 | `Back/src/domain/payment_tests.rs::f027_s09_*`, `Back/src/infrastructure/stripe_tests.rs::f027_s09_*`, `Back/tests/payments.rs::f027_s08_s09_*`, `Front/src/app/features/admin/bookings/bookings.page.spec.ts` |
+| F027-S10 | `Back/src/domain/payment_tests.rs::f009_s08_f027_s10_*`, `Back/tests/payments.rs::f027_s10_*`, `Front/src/app/features/admin/house-rules/house-rules.page.spec.ts` |
+| F027-S11 | `Back/src/config.rs::tests::f027_s11_*` |
+
+These tests use a local server playing Stripe. The contract with the real sandbox is checked on demand with a test key: `STRIPE_TEST_KEY=… cargo test --lib stripe_contract -- --ignored`.
 
 ## Changelog
 
