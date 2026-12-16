@@ -5,6 +5,9 @@ import { TestBed } from '@angular/core/testing';
 import { provideRouter, withComponentInputBinding } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
 
+import { vi } from 'vitest';
+
+import { Redirect } from '../../../shared/redirect';
 import { Quote } from '../pages/data-access/availability.api';
 import { BookingPage } from './booking.page';
 import { BookingInfo, TrackedBooking } from './data-access/booking.api';
@@ -21,6 +24,7 @@ const INFO: BookingInfo = {
   document: true,
   terms: { slug: 'conditions', title: 'Conditions' },
   cancellation_policy: "Annulation gratuite jusqu'au 10 juin 2027.",
+  payment: { last_minute: false, choices: ['offline'], transfer_due: null, hold_minutes: 30 },
 };
 
 const QUOTE: Quote = {
@@ -70,15 +74,21 @@ const TRACKED: TrackedBooking = {
   },
   instructions: '<p>Virement</p>',
   cancellation_policy: "Annulation gratuite jusqu'au 10 juin 2027.",
+  payable_online: 0,
+  hold_until: null,
+  transfer_due: null,
 };
 
 describe('F007 booking and tracking pages', () => {
   let harness: RouterTestingHarness;
   let http: HttpTestingController;
+  const redirect = { to: vi.fn<(url: string) => void>() };
 
   beforeEach(async () => {
+    redirect.to.mockClear();
     TestBed.configureTestingModule({
       providers: [
+        { provide: Redirect, useValue: redirect },
         provideHttpClient(),
         provideHttpClientTesting(),
         provideRouter(
@@ -97,12 +107,12 @@ describe('F007 booking and tracking pages', () => {
   afterEach(() => http.verify());
 
   const page = () => harness.routeNativeElement as HTMLElement;
-  async function openBooking(): Promise<void> {
+  async function openBooking(info = INFO, price = QUOTE): Promise<void> {
     await harness.navigateByUrl(
       '/reserver?arrival=2027-07-10&departure=2027-07-14&adults=2&children=0',
     );
     await settle();
-    http.expectOne((request) => request.url === '/api/booking-info').flush(INFO);
+    http.expectOne((request) => request.url === '/api/booking-info').flush(info);
     await settle();
     const quote = http.expectOne('/api/quote');
     expect(quote.request.body).toEqual({
@@ -113,7 +123,7 @@ describe('F007 booking and tracking pages', () => {
       options: [],
       lang: 'fr',
     });
-    quote.flush(QUOTE);
+    quote.flush(price);
     await settle();
   }
   async function type(name: string, value: string): Promise<void> {
@@ -161,11 +171,12 @@ describe('F007 booking and tracking pages', () => {
       lang: 'fr',
       arrival_time: 960,
       terms_accepted: true,
+      payment: 'offline',
       website: '',
       guest: { first_name: 'Léa', country: 'France', phone: '+33612345678' },
     });
     request.flush(
-      { reference: 'LPG-2027-0001', token: 'abc' },
+      { reference: 'LPG-2027-0001', token: 'abc', payment_url: null },
       { status: 201, statusText: 'Created' },
     );
     await settle();
@@ -173,6 +184,116 @@ describe('F007 booking and tracking pages', () => {
     await settle();
     expect(page().querySelector('[data-testid="confirmed"]')!.textContent).toContain(
       'LPG-2027-0001 est confirmée',
+    );
+  });
+
+  it('F027-S01 books by card and goes to the payment page', async () => {
+    await openBooking({ ...INFO, payment: { ...INFO.payment!, choices: ['card', 'offline'] } });
+    const choices = page().querySelectorAll<HTMLInputElement>('[name="payment"]');
+    expect(Array.from(choices).map((choice) => choice.checked)).toEqual([false, false]);
+    choices[0].click();
+    await fillGuest();
+    await settle();
+    const button = page().querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    expect(button.textContent).toMatch(/Réserver et payer 260/);
+    button.click();
+    await settle();
+    const request = http.expectOne('/api/bookings');
+    expect(request.request.body).toMatchObject({ payment: 'card' });
+    request.flush({ reference: 'LPG-2027-0001', token: 'abc', payment_url: 'https://pay.test/1' });
+    await settle();
+    expect(redirect.to).toHaveBeenCalledWith('https://pay.test/1');
+  });
+
+  it('F009-S02 last minute: everything at once, transfer with its deadline', async () => {
+    await openBooking(
+      {
+        ...INFO,
+        payment: {
+          last_minute: true,
+          choices: ['card', 'transfer'],
+          transfer_due: '2027-07-04',
+          hold_minutes: 30,
+        },
+      },
+      { ...QUOTE, deposit: 52_000, balance: 0, balance_due: null },
+    );
+    expect(page().querySelector('[data-testid="amounts"]')!.textContent).toContain('en une fois');
+    const payment = page().querySelector('[data-testid="payment"]')!.textContent!;
+    expect(payment).toMatch(/virement de 520.*dimanche 4 juillet 2027/);
+  });
+
+  it('F009-S08 leads to the contact form when nothing can be paid in time', async () => {
+    await openBooking(
+      { ...INFO, payment: { ...INFO.payment!, last_minute: true, choices: [] } },
+      { ...QUOTE, balance_due: null, contact_path: '/contact' },
+    );
+    expect(page().querySelector('form')).toBeNull();
+    expect(page().querySelector('[data-testid="no-payment"] a')!.getAttribute('href')).toBe(
+      '/contact?arrival=2027-07-10&departure=2027-07-14#contact',
+    );
+  });
+
+  it('F027-S02 back from the payment page, the API is asked before showing the booking', async () => {
+    await harness.navigateByUrl('/reservation/abc?payment=done');
+    await settle();
+    http
+      .expectOne('/api/bookings/abc/payment/check')
+      .flush(null, { status: 204, statusText: 'No Content' });
+    await settle();
+    http.expectOne('/api/bookings/abc').flush({ ...TRACKED, status: 'acompte_recu' });
+    await settle();
+    expect(page().querySelector('[data-testid="confirmed"]')).not.toBeNull();
+  });
+
+  it('F027-S04 a payment can be resumed or given up', async () => {
+    const waiting = { ...TRACKED, status: 'en_paiement', hold_until: '2027-03-01T10:30:00Z' };
+    await harness.navigateByUrl('/reservation/abc?payment=cancelled');
+    await settle();
+    http.expectOne('/api/bookings/abc').flush(waiting);
+    await settle();
+    const section = page().querySelector('[data-testid="payment"]')!;
+    expect(section.textContent).toContain('gardées jusqu’à 11:30');
+    expect(page().querySelector('[data-testid="confirmed"]')).toBeNull();
+    const [pay, giveUp] = Array.from(section.querySelectorAll('button'));
+    pay.click();
+    await settle();
+    http
+      .expectOne({ method: 'POST', url: '/api/bookings/abc/payment' })
+      .flush({ url: 'https://pay.test/1' });
+    await settle();
+    expect(redirect.to).toHaveBeenCalledWith('https://pay.test/1');
+
+    const ask = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    giveUp.click();
+    await settle();
+    http
+      .expectOne({ method: 'DELETE', url: '/api/bookings/abc/payment' })
+      .flush(null, { status: 204, statusText: 'No Content' });
+    await settle();
+    http
+      .expectOne('/api/bookings/abc')
+      .flush({ ...waiting, status: 'paiement_abandonne', hold_until: null });
+    await settle();
+    expect(page().querySelector('[data-testid="abandoned"]')).not.toBeNull();
+    ask.mockRestore();
+  });
+
+  it('F027-S08 F009 pays by card while the transfer is awaited', async () => {
+    await harness.navigateByUrl('/reservation/abc');
+    await settle();
+    http.expectOne('/api/bookings/abc').flush({
+      ...TRACKED,
+      status: 'attente_virement',
+      transfer_due: '2027-07-04',
+      payable_online: 52_000,
+    });
+    await settle();
+    expect(page().querySelector('[data-testid="transfer"]')!.textContent).toContain(
+      'dimanche 4 juillet 2027',
+    );
+    expect(page().querySelector('[data-testid="payment"] button')!.textContent).toMatch(
+      /Payer 520/,
     );
   });
 

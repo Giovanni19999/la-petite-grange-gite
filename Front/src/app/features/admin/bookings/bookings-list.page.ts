@@ -14,8 +14,14 @@ import {
 
 /** Payment state of a booking, as the list shows it. */
 export function paymentState(booking: BookingSummary): string {
-  if (booking.status === 'annulee') {
+  if (booking.status === 'annulee' || booking.status === 'paiement_abandonne') {
     return '—';
+  }
+  if (booking.status === 'en_paiement') {
+    return 'Le voyageur paie par carte';
+  }
+  if (booking.status === 'attente_virement') {
+    return booking.transfer_late ? 'Virement en retard' : 'Virement attendu';
   }
   if (booking.paid >= booking.stay_total) {
     return 'Tout est payé';
@@ -39,8 +45,8 @@ export function paymentState(booking: BookingSummary): string {
         </a>
         <h1 class="text-2xl font-semibold">Réservations</h1>
         <p class="mt-1 text-sm text-muted-foreground">
-          Réservations faites sur le site, confirmées tout de suite. Notez les paiements reçus dans
-          le détail de chaque réservation.
+          Réservations faites sur le site. Les paiements par carte se notent tout seuls ; notez les
+          autres dans le détail de chaque réservation.
         </p>
       </div>
 
@@ -57,7 +63,7 @@ export function paymentState(booking: BookingSummary): string {
             name="status"
             (change)="filter.status = $any(status.value); load()"
           >
-            <option value="">Tous</option>
+            <option value="">Tous (sauf abandonnés)</option>
             @for (entry of statuses; track entry.value) {
               <option [value]="entry.value">{{ entry.label }}</option>
             }
@@ -117,7 +123,9 @@ export function paymentState(booking: BookingSummary): string {
                 <td class="py-2 pr-3">{{ label(booking.status) }}</td>
                 <td
                   class="py-2"
-                  [class.text-destructive]="booking.deposit_late || booking.balance_late"
+                  [class.text-destructive]="
+                    booking.deposit_late || booking.balance_late || booking.transfer_late
+                  "
                 >
                   {{ payment(booking) }}
                 </td>

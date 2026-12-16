@@ -41,6 +41,10 @@ interface RulesDraft {
   freeDays: string;
   earlyPercent: string;
   latePercent: string;
+  offlineDeposit: boolean;
+  holdMinutes: string;
+  lastMinuteTransfer: boolean;
+  transferDays: string;
   /** Id of the rental terms page, '' for none. */
   termsPage: string;
 }
@@ -92,6 +96,10 @@ function draftOf(rules: HouseRules): RulesDraft {
     freeDays: String(rules.free_cancellation_days),
     earlyPercent: String(rules.early_refund_percent),
     latePercent: String(rules.late_refund_percent),
+    offlineDeposit: rules.offline_deposit,
+    holdMinutes: String(rules.payment_hold_minutes),
+    lastMinuteTransfer: rules.last_minute_transfer,
+    transferDays: String(rules.transfer_days),
     termsPage: rules.terms_page === null ? '' : String(rules.terms_page),
   };
 }
@@ -300,6 +308,61 @@ function whole(text: string): number | null {
                 />
               </label>
             </div>
+          </fieldset>
+
+          <fieldset class="flex flex-col gap-3 rounded-lg border p-4">
+            <legend class="px-1 font-semibold">Paiement par carte</legend>
+            <p class="text-sm text-muted-foreground">
+              Réglages utilisés seulement quand le paiement en ligne est branché.
+            </p>
+            <label class="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                name="offlineDeposit"
+                [checked]="d.offlineDeposit"
+                (change)="patch({ offlineDeposit: !d.offlineDeposit })"
+              />
+              Accepter aussi le paiement hors ligne (virement, chèque…)
+            </label>
+            <label class="flex flex-col gap-1 text-sm">
+              Dates gardées pendant le paiement (minutes, 30 au moins)
+              <input
+                #holdMinutes
+                class="h-9 w-24 rounded-md border border-input px-2 text-right"
+                inputmode="numeric"
+                name="holdMinutes"
+                [value]="d.holdMinutes"
+                (input)="patch({ holdMinutes: holdMinutes.value })"
+              />
+            </label>
+          </fieldset>
+
+          <fieldset class="flex flex-col gap-3 rounded-lg border p-4">
+            <legend class="px-1 font-semibold">Réservation de dernière minute</legend>
+            <p class="text-sm text-muted-foreground">
+              Quand l'échéance du solde est déjà passée le jour de la réservation, tout le séjour se
+              paie en une fois.
+            </p>
+            <label class="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                name="lastMinuteTransfer"
+                [checked]="d.lastMinuteTransfer"
+                (change)="patch({ lastMinuteTransfer: !d.lastMinuteTransfer })"
+              />
+              Virement pour les réservations de dernière minute
+            </label>
+            <label class="flex flex-col gap-1 text-sm">
+              Délai pour recevoir ce virement (jours ; proposé si l'arrivée est plus tard)
+              <input
+                #transferDays
+                class="h-9 w-24 rounded-md border border-input px-2 text-right"
+                inputmode="numeric"
+                name="transferDays"
+                [value]="d.transferDays"
+                (input)="patch({ transferDays: transferDays.value })"
+              />
+            </label>
           </fieldset>
 
           <fieldset class="flex flex-col gap-3 rounded-lg border p-4">
@@ -633,6 +696,14 @@ export function rulesFrom(draft: RulesDraft): { rules: HouseRules | null; errors
   const freeDays = need(whole(draft.freeDays), 'Annulation gratuite : un nombre entier de jours.');
   const earlyPercent = need(whole(draft.earlyPercent), 'Remboursement : un pourcentage entier.');
   const latePercent = need(whole(draft.latePercent), 'Remboursement : un pourcentage entier.');
+  const holdMinutes = need(
+    whole(draft.holdMinutes),
+    'Dates gardées pendant le paiement : un nombre entier de minutes.',
+  );
+  const transferDays = need(
+    whole(draft.transferDays),
+    'Délai du virement : un nombre entier de jours.',
+  );
   const reminderInterval = need(
     whole(draft.reminderInterval),
     'Rappels de solde : un nombre entier de jours.',
@@ -667,6 +738,10 @@ export function rulesFrom(draft: RulesDraft): { rules: HouseRules | null; errors
       free_cancellation_days: freeDays,
       early_refund_percent: earlyPercent,
       late_refund_percent: latePercent,
+      offline_deposit: draft.offlineDeposit,
+      payment_hold_minutes: holdMinutes,
+      last_minute_transfer: draft.lastMinuteTransfer,
+      transfer_days: transferDays,
       terms_page: draft.termsPage === '' ? null : Number(draft.termsPage),
     },
   };

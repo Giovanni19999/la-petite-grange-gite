@@ -20,7 +20,11 @@ import {
   CancellationPreview,
   ManualDraft,
   STATUS_LABELS,
+  isOpen,
 } from './data-access/bookings.api';
+
+/** Method of the payments recorded by the site itself (F027). */
+const CARD_METHOD = 'Carte (Stripe)';
 
 /** A manual message being prepared (F016). */
 interface ManualState {
@@ -74,6 +78,19 @@ const MESSAGE_STATUS: Record<string, string> = {
               — {{ b.cancel_reason }}
             }
           </p>
+          @if (b.status === 'en_paiement' && b.hold_until) {
+            <p class="text-sm text-muted-foreground" data-testid="hold">
+              Le voyageur paie par carte : ses dates sont gardées jusqu'à
+              {{ b.hold_until | date: 'HH:mm' }}, puis libérées si rien n'est payé.
+            </p>
+          }
+          @if (b.status === 'attente_virement' && b.transfer_due) {
+            <p class="text-sm" data-testid="transfer">
+              Réservation de dernière minute : virement de
+              {{ money(b.amounts.stay_total - b.amounts.paid) }} attendu au plus tard le
+              {{ short(b.transfer_due) }}.
+            </p>
+          }
         </div>
 
         <section class="grid gap-4 rounded-lg border p-4 sm:grid-cols-2">
@@ -211,14 +228,16 @@ const MESSAGE_STATUS: Record<string, string> = {
                   · {{ payment.note }}
                 }
                 <span class="text-muted-foreground"
-                  >({{ payment.author ?? 'compte supprimé' }})</span
+                  >({{
+                    payment.author ?? (payment.method === cardMethod ? 'site' : 'compte supprimé')
+                  }})</span
                 >
               </li>
             } @empty {
               <li class="text-muted-foreground">Aucun paiement noté.</li>
             }
           </ul>
-          @if (b.status !== 'annulee' && b.amounts.paid < b.amounts.stay_total) {
+          @if (open(b.status) && b.amounts.paid < b.amounts.stay_total) {
             <form
               class="flex flex-wrap items-end gap-3 text-sm"
               aria-label="Noter un paiement reçu"
@@ -264,6 +283,43 @@ const MESSAGE_STATUS: Record<string, string> = {
           }
         </section>
 
+        @if (b.refundable_online > 0) {
+          <form
+            class="flex flex-col gap-2 rounded-lg border p-4 text-sm"
+            aria-label="Rembourser par carte"
+            (submit)="
+              $event.preventDefault(); refundOnline(b, onlineAmount.value, onlineNote.value)
+            "
+          >
+            <h2 class="font-semibold">Rembourser par carte</h2>
+            <p class="text-muted-foreground">
+              L'argent repart tout de suite sur la carte du voyageur et le remboursement est noté.
+              Au plus {{ money(b.refundable_online) }}.
+            </p>
+            <div class="flex flex-wrap items-end gap-3">
+              <label class="flex flex-col gap-1">
+                Montant (€)
+                <input
+                  #onlineAmount
+                  class="h-9 w-28 rounded-md border border-input px-2 text-right"
+                  name="onlineAmount"
+                  inputmode="decimal"
+                  [value]="onlineRefundLeft(b)"
+                />
+              </label>
+              <label class="flex flex-col gap-1">
+                Note (facultatif)
+                <input
+                  #onlineNote
+                  class="h-9 rounded-md border border-input px-2"
+                  name="onlineNote"
+                />
+              </label>
+              <button hlmBtn type="submit" [disabled]="busy()">Rembourser par carte</button>
+            </div>
+          </form>
+        }
+
         @if (errors().length > 0) {
           <ul class="list-inside list-disc text-sm text-destructive" role="alert">
             @for (error of errors(); track error) {
@@ -272,16 +328,19 @@ const MESSAGE_STATUS: Record<string, string> = {
           </ul>
         }
 
-        @if (
-          b.status !== 'annulee' && b.amounts.balance_due && b.amounts.paid < b.amounts.stay_total
-        ) {
+        @if (open(b.status) && dueDate(b) && b.amounts.paid < b.amounts.stay_total) {
           <form
             class="flex flex-wrap items-end gap-3 rounded-lg border p-4 text-sm"
-            aria-label="Accorder un délai pour le solde"
+            [attr.aria-label]="
+              b.transfer_due
+                ? 'Accorder un délai pour le virement'
+                : 'Accorder un délai pour le solde'
+            "
             (submit)="$event.preventDefault(); grantMoreTime(b, newDue.value)"
           >
             <label class="flex flex-col gap-1">
-              Nouvelle échéance du solde (le voyageur n'est pas prévenu automatiquement)
+              Nouvelle échéance {{ b.transfer_due ? 'du virement' : 'du solde' }} (le voyageur n'est
+              pas prévenu automatiquement)
               <input
                 #newDue
                 class="h-9 rounded-md border border-input px-2"
@@ -289,7 +348,7 @@ const MESSAGE_STATUS: Record<string, string> = {
                 name="balanceDue"
                 [min]="today"
                 [max]="b.arrival"
-                [value]="b.amounts.balance_due"
+                [value]="dueDate(b)"
               />
             </label>
             <button hlmBtn variant="outline" type="submit" [disabled]="busy()">
@@ -298,7 +357,7 @@ const MESSAGE_STATUS: Record<string, string> = {
           </form>
         }
 
-        @if (b.status !== 'annulee' && manualTemplates().length > 0) {
+        @if (open(b.status) && manualTemplates().length > 0) {
           <section class="flex flex-col gap-3 rounded-lg border p-4 text-sm" data-testid="manual">
             <h2 class="font-semibold">Envoyer un message au voyageur</h2>
             <div class="flex flex-wrap items-end gap-2">
@@ -475,15 +534,16 @@ const MESSAGE_STATUS: Record<string, string> = {
           </section>
         }
 
-        @if (b.status !== 'annulee') {
+        @if (open(b.status)) {
           <section
             class="flex flex-col gap-2 rounded-lg border border-destructive/40 p-4"
             data-testid="cancel"
           >
             <h2 class="font-semibold">Annuler la réservation</h2>
             <p class="text-sm text-muted-foreground">
-              Les dates sont libérées tout de suite. Le remboursement se fait hors du site, puis se
-              note ici. {{ b.cancellation_policy }}
+              Les dates sont libérées tout de suite. Le remboursement se fait ensuite, par carte si
+              le voyageur a payé ainsi, sinon hors du site puis se note ici.
+              {{ b.cancellation_policy }}
             </p>
             <div class="flex flex-wrap gap-4 text-sm" role="radiogroup" aria-label="Qui annule">
               <label class="flex items-center gap-2">
@@ -605,6 +665,8 @@ export class BookingDetailPage {
   protected readonly money = euros;
   protected readonly short = formatShort;
   protected readonly clock = clockTime;
+  protected readonly open = isOpen;
+  protected readonly cardMethod = CARD_METHOD;
 
   constructor() {
     queueMicrotask(() => void this.load());
@@ -632,6 +694,11 @@ export class BookingDetailPage {
         ? amounts.deposit - amounts.paid
         : amounts.stay_total - amounts.paid;
     return euros(left).replace(' €', '');
+  }
+
+  /** Deadline the owners can postpone: the last-minute transfer or the balance. */
+  protected dueDate(booking: BookingDetail): string | null {
+    return booking.transfer_due ?? booking.amounts.balance_due;
   }
 
   protected editGuest(booking: BookingDetail): void {
@@ -736,7 +803,7 @@ export class BookingDetailPage {
 
   protected async grantMoreTime(booking: BookingDetail, due: string): Promise<void> {
     if (!due) {
-      this.errors.set(['Choisissez la nouvelle échéance du solde.']);
+      this.errors.set(['Choisissez la nouvelle échéance.']);
       return;
     }
     await this.act(() => this.api.grantMoreTime(booking.id, due));
@@ -762,6 +829,31 @@ export class BookingDetailPage {
   protected refundLeft(booking: BookingDetail): string {
     const left = Math.max((booking.refund_due ?? 0) - booking.refunded, 0);
     return euros(left).replace(' €', '');
+  }
+
+  /** What is due to the guest, as far as it can be refunded by card. */
+  protected onlineRefundLeft(booking: BookingDetail): string {
+    const due = Math.max((booking.refund_due ?? 0) - booking.refunded, 0);
+    const left = Math.min(due, booking.refundable_online);
+    return left > 0 ? euros(left).replace(' €', '') : '';
+  }
+
+  protected async refundOnline(
+    booking: BookingDetail,
+    amount: string,
+    note: string,
+  ): Promise<void> {
+    const cents = parseEuros(amount);
+    if (cents === null || cents <= 0) {
+      this.errors.set(['Montant : un montant en euros, par exemple 260 ou 260,50.']);
+      return;
+    }
+    if (
+      !confirm(`Rembourser ${euros(cents)} sur la carte du voyageur ? C'est immédiat et définitif.`)
+    ) {
+      return;
+    }
+    await this.act(() => this.api.refundOnline(booking.id, cents, note));
   }
 
   protected async recordRefund(
@@ -812,7 +904,7 @@ export class BookingDetailPage {
       const booking = await firstValueFrom(this.api.detail(Number(this.id())));
       this.booking.set(booking);
       this.loadError.set(false);
-      if (booking.status !== 'annulee') {
+      if (isOpen(booking.status)) {
         await this.loadCancellation(booking.id);
       }
     } catch {

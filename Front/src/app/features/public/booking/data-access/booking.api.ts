@@ -5,6 +5,19 @@ import { Observable } from 'rxjs';
 import { IsoDate } from '../../../../shared/dates/dates';
 import { Lang } from '../../pages/data-access/pages.models';
 
+/** By card now (F027), by a last-minute transfer (F009), or offline later (F007). */
+export type PaymentChoice = 'card' | 'transfer' | 'offline';
+
+/** How a stay can be paid (F009, F027). */
+export interface PaymentTerms {
+  last_minute: boolean;
+  /** Empty when the arrival is too close to be paid in time. */
+  choices: PaymentChoice[];
+  transfer_due: IsoDate | null;
+  /** The dates are held this long during a payment by card. */
+  hold_minutes: number;
+}
+
 /** What the booking page shows besides the quote (F007). */
 export interface BookingInfo {
   open: boolean;
@@ -21,6 +34,8 @@ export interface BookingInfo {
   terms: { slug: string; title: string } | null;
   /** Cancellation policy of the stay asked (F010). */
   cancellation_policy: string | null;
+  /** Payment of the stay asked. */
+  payment: PaymentTerms | null;
 }
 
 export interface GuestDetails {
@@ -45,14 +60,31 @@ export interface BookingForm {
   arrival_time: number;
   message: string;
   terms_accepted: boolean;
+  payment: PaymentChoice | null;
   /** Hidden field, left empty by people. */
   website: string;
 }
 
+export interface CreatedBooking {
+  reference: string;
+  token: string;
+  /** Page where the guest pays by card. */
+  payment_url: string | null;
+}
+
+export type TrackedStatus =
+  | 'en_paiement'
+  | 'paiement_abandonne'
+  | 'attente_virement'
+  | 'confirmee'
+  | 'acompte_recu'
+  | 'soldee'
+  | 'annulee';
+
 /** The guest's view of their booking (tracking page). */
 export interface TrackedBooking {
   reference: string;
-  status: 'confirmee' | 'acompte_recu' | 'soldee' | 'annulee';
+  status: TrackedStatus;
   lang: Lang;
   arrival: IsoDate;
   departure: IsoDate;
@@ -83,6 +115,12 @@ export interface TrackedBooking {
   instructions: string;
   /** Cancellation policy of the booking (F010). */
   cancellation_policy: string;
+  /** What can be paid by card now, in cents; 0: nothing (F027). */
+  payable_online: number;
+  /** Until when the dates are held during a payment by card. */
+  hold_until: string | null;
+  /** Deadline of a last-minute transfer (F009). */
+  transfer_due: IsoDate | null;
 }
 
 /** Public booking API (F007). */
@@ -95,12 +133,30 @@ export class BookingApi {
     return this.http.get<BookingInfo>('/api/booking-info', { params });
   }
 
-  book(form: BookingForm): Observable<{ reference: string; token: string } | null> {
-    return this.http.post<{ reference: string; token: string } | null>('/api/bookings', form);
+  book(form: BookingForm): Observable<CreatedBooking | null> {
+    return this.http.post<CreatedBooking | null>('/api/bookings', form);
   }
 
   track(token: string): Observable<TrackedBooking> {
     return this.http.get<TrackedBooking>(`/api/bookings/${encodeURIComponent(token)}`);
+  }
+
+  /** The page where the guest pays what is due next (F027). */
+  pay(token: string): Observable<{ url: string }> {
+    return this.http.post<{ url: string }>(
+      `/api/bookings/${encodeURIComponent(token)}/payment`,
+      {},
+    );
+  }
+
+  /** Back from the payment page: the site asks the provider what became of the payment. */
+  checkPayment(token: string): Observable<void> {
+    return this.http.post<void>(`/api/bookings/${encodeURIComponent(token)}/payment/check`, {});
+  }
+
+  /** Gives up the payment: the dates are free again. */
+  giveUp(token: string): Observable<void> {
+    return this.http.delete<void>(`/api/bookings/${encodeURIComponent(token)}/payment`);
   }
 
   changeArrivalTime(token: string, minutes: number): Observable<void> {

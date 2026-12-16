@@ -4,14 +4,29 @@ import { Observable } from 'rxjs';
 
 import { IsoDate } from '../../../../shared/dates/dates';
 
-export type BookingStatus = 'confirmee' | 'acompte_recu' | 'soldee' | 'annulee';
+export type BookingStatus =
+  | 'en_paiement'
+  | 'attente_virement'
+  | 'confirmee'
+  | 'acompte_recu'
+  | 'soldee'
+  | 'annulee'
+  | 'paiement_abandonne';
 
 export const STATUS_LABELS: Record<BookingStatus, string> = {
+  en_paiement: 'Paiement en cours',
+  attente_virement: 'Virement attendu',
   confirmee: 'Confirmée, acompte attendu',
   acompte_recu: 'Acompte reçu',
   soldee: 'Soldée',
   annulee: 'Annulée',
+  paiement_abandonne: 'Paiement abandonné',
 };
+
+/** Bookings whose stay is expected: neither cancelled, nor given up, nor being paid (F027). */
+export function isOpen(status: BookingStatus): boolean {
+  return status !== 'annulee' && status !== 'en_paiement' && status !== 'paiement_abandonne';
+}
 
 /** A line of the owners' list (amounts in cents). */
 export interface BookingSummary {
@@ -29,6 +44,8 @@ export interface BookingSummary {
   deposit_late: boolean;
   /** Balance due date passed and not paid. */
   balance_late: boolean;
+  /** Last-minute transfer not received on its deadline (F009). */
+  transfer_late: boolean;
   created_at: string;
 }
 
@@ -87,6 +104,12 @@ export interface BookingDetail {
   cancelled_by: 'guest' | 'owners' | null;
   refund_due: number | null;
   refunded: number;
+  /** What can still be refunded by card, in cents (F027). */
+  refundable_online: number;
+  /** Until when the dates are held during a payment by card. */
+  hold_until: string | null;
+  /** Deadline of a last-minute transfer (F009). */
+  transfer_due: IsoDate | null;
   cancellation_policy: string;
   payments: {
     /** A payment received or a refund made (F010). */
@@ -195,6 +218,11 @@ export class BookingsApi {
     return this.http.post<{ refunded: number }>(`${BASE}/${id}/refunds`, refund);
   }
 
+  /** Refunds the guest by card through the payment provider (F027). */
+  refundOnline(id: number, amount: number, note: string): Observable<void> {
+    return this.http.post<void>(`${BASE}/${id}/online-refunds`, { amount, note });
+  }
+
   updateGuest(id: number, guest: Guest, arrivalTime: number): Observable<void> {
     return this.http.put<void>(`${BASE}/${id}/guest`, { guest, arrival_time: arrivalTime });
   }
@@ -208,7 +236,7 @@ export class BookingsApi {
     return this.http.post<void>(`${BASE}/${id}/manual/${code}`, message);
   }
 
-  /** More time to pay the balance (F008). */
+  /** More time to pay the balance (F008) or the last-minute transfer (F009). */
   grantMoreTime(id: number, balanceDue: IsoDate): Observable<void> {
     return this.http.put<void>(`${BASE}/${id}/balance-due`, { balance_due: balanceDue });
   }
