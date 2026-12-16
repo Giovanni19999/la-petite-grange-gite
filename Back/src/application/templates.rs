@@ -583,6 +583,15 @@ pub fn sample_values(lang: Lang, site_url: &str) -> MessageValues {
             pick("le 10 juin 2027", "on 10 June 2027"),
         ),
         ("montants.taxe_sejour", pick("12,00 €", "€12.00")),
+        ("montants.reste_a_payer", pick("260,00 €", "€260.00")),
+        ("montants.remboursement", pick("260,00 €", "€260.00")),
+        (
+            "regles.annulation",
+            pick(
+                "(Les conditions d'annulation des règles du gîte.)",
+                "(The cancellation policy of the house rules.)",
+            ),
+        ),
         ("regles.heure_arrivee", "16:00".to_owned()),
         ("regles.heure_depart", "10:00".to_owned()),
         ("lien_suivi", format!("{site}/reservation/exemple")),
@@ -689,6 +698,21 @@ mod tests {
             ),
             Err(TemplatesError::NotFound)
         ));
+    }
+
+    #[test]
+    fn previews_have_a_sample_of_every_variable() {
+        for lang in Lang::ALL {
+            let samples = sample_values(lang, "https://example.test");
+            for variable in Recipient::Owners.variables() {
+                let rendered = render(&format!("{{{{ {} }}}}", variable.name), &samples, false);
+                assert!(
+                    rendered.is_ok_and(|text| !text.is_empty()),
+                    "{}",
+                    variable.name
+                );
+            }
+        }
     }
 
     #[test]
