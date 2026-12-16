@@ -558,6 +558,13 @@ impl BookingService {
         }
     }
 
+    fn review_link(&self, booking: &Booking) -> String {
+        match booking.lang {
+            Lang::Fr => format!("{}/avis/{}", self.site(), booking.token),
+            Lang::En => format!("{}/en/review/{}", self.site(), booking.token),
+        }
+    }
+
     pub(crate) fn admin_link(&self, booking: &Booking) -> String {
         format!("{}/admin/reservations/{}", self.site(), booking.id)
     }
@@ -912,6 +919,7 @@ impl BookingService {
                 clock_time(conditions.rules.departure_before),
             ),
             ("lien_suivi", self.tracking_link(booking)),
+            ("lien_avis", self.review_link(booking)),
             ("lien_admin", self.admin_link(booking)),
         ];
         MessageValues {

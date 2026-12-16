@@ -15,4 +15,5 @@ pub mod offers;
 pub mod pages;
 pub mod pricing;
 pub mod quote;
+pub mod reviews;
 pub mod templates;

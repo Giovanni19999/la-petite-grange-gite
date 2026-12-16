@@ -17,6 +17,7 @@ use crate::application::offers::OffersService;
 use crate::application::pages::PageService;
 use crate::application::pricing::PricingService;
 use crate::application::quote::QuoteService;
+use crate::application::reviews::ReviewService;
 use crate::application::templates::TemplatesService;
 
 /// Application state: the use cases and ports the handlers need.
@@ -36,6 +37,7 @@ pub struct AppState {
     pub bookings: Arc<BookingService>,
     pub ical: Arc<IcalService>,
     pub contact: Arc<ContactService>,
+    pub reviews: Arc<ReviewService>,
     /// Directory of the public media files, served by the API itself in development only
     /// (`SERVE_MEDIA_FILES`); in production Caddy serves them (ADR-0017).
     pub serve_media_dir: Option<PathBuf>,

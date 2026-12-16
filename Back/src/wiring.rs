@@ -26,6 +26,7 @@ use crate::application::offers::OffersService;
 use crate::application::pages::PageService;
 use crate::application::pricing::{PricingPorts, PricingService};
 use crate::application::quote::QuoteService;
+use crate::application::reviews::{ReviewPorts, ReviewService};
 use crate::application::templates::TemplatesService;
 use crate::config::{BookingConfig, Config, ContactConfig, PaymentProvider, SmsProvider};
 use crate::domain::auth::SessionPolicy;
@@ -46,6 +47,7 @@ use crate::infrastructure::messaging::MariaDbMessages;
 use crate::infrastructure::offers::MariaDbOffers;
 use crate::infrastructure::pages::MariaDbPages;
 use crate::infrastructure::pricing::MariaDbPricing;
+use crate::infrastructure::reviews::MariaDbReviews;
 use crate::infrastructure::sms::{BrevoSms, NoSms};
 use crate::infrastructure::smtp::SmtpMailer;
 use crate::infrastructure::templates::MariaDbTemplates;
@@ -151,6 +153,7 @@ impl Infrastructure {
             state.bookings.clone(),
             state.ical.clone(),
             state.contact.clone(),
+            state.reviews.clone(),
             Duration::from_secs(u64::from(self.config.messaging.worker_interval_seconds)),
         )
     }
@@ -245,14 +248,16 @@ const DEPOSIT_CHECK: Duration = Duration::from_secs(3600);
 const ICAL_CHECK: Duration = Duration::from_secs(60);
 
 /// Background task: marks the messages interrupted by a stop `to_check`, then sends the due
-/// messages every `interval`, reads the iCal feeds that are due, looks for late deposits and
-/// forgets the old contact messages every hour, until aborted.
+/// messages every `interval`, reads the iCal feeds that are due, looks for late
+/// deposits, forgets the old contact messages and reminds of the waiting reviews every hour,
+/// until aborted.
 #[must_use]
 pub fn spawn_message_worker(
     messaging: Arc<MessagingService>,
     bookings: Arc<BookingService>,
     ical: Arc<IcalService>,
     contact: Arc<ContactService>,
+    reviews: Arc<ReviewService>,
     interval: Duration,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
@@ -294,6 +299,11 @@ pub fn spawn_message_worker(
                     Ok(0) => {}
                     Ok(count) => tracing::info!(count, "old contact messages deleted"),
                     Err(error) => tracing::error!(%error, "cannot delete the old contact messages"),
+                }
+                match reviews.remind_waiting().await {
+                    Ok(0) => {}
+                    Ok(count) => tracing::info!(count, "reminders of waiting reviews queued"),
+                    Err(error) => tracing::error!(%error, "cannot look for the waiting reviews"),
                 }
             }
             if let Err(error) = messaging.process_due().await {
@@ -341,6 +351,26 @@ fn contact_service(
             max_messages: settings.contact.max_messages,
             window: settings.contact.window,
         },
+    ))
+}
+
+/// Builds the reviews (F015) backed by `MariaDB`.
+fn review_service(
+    pool: &MySqlPool,
+    messaging: Arc<MessagingService>,
+    templates: Arc<TemplatesService>,
+    site_url: String,
+) -> Arc<ReviewService> {
+    Arc::new(ReviewService::new(
+        ReviewPorts {
+            reviews: Arc::new(MariaDbReviews::new(pool.clone())),
+            bookings: Arc::new(MariaDbBookings::new(pool.clone())),
+            cottages: Arc::new(MariaDbCottages::new(pool.clone())),
+            clock: Arc::new(SystemClock),
+        },
+        messaging,
+        templates,
+        site_url,
     ))
 }
 
@@ -455,6 +485,8 @@ pub fn app_state(
         },
     ));
     let contact = contact_service(pool, messaging.clone(), templates.clone(), settings);
+    let site_url = settings.bookings.site_url.clone();
+    let reviews = review_service(pool, messaging.clone(), templates.clone(), site_url);
     Ok(AppState {
         database: Arc::new(MariaDbProbe::new(pool.clone())),
         auth: Arc::new(auth_service(pool, settings.policy, settings.throttle)?),
@@ -474,6 +506,7 @@ pub fn app_state(
         bookings,
         ical,
         contact,
+        reviews,
         serve_media_dir: None,
         trust_proxy_headers: false,
     })

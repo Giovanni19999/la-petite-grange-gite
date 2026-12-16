@@ -218,6 +218,12 @@ pub enum TemplateKind {
     ContactReceived,
     /// To the owners, as soon as a contact message is received (F017).
     ContactMessage,
+    /// To the owners, as soon as a guest writes a review (F015).
+    NewReview,
+    /// To the owners, when a review waits too long for the moderation (F015).
+    ReviewWaiting,
+    /// To the guest whose review is refused, with the reason (F015).
+    ReviewRefused,
 }
 
 /// A variable a template may use, with the label of its button.
@@ -232,7 +238,7 @@ const fn var(name: &'static str, label: &'static str) -> Variable {
 }
 
 /// Variables every template may use.
-const COMMON: [Variable; 21] = [
+const COMMON: [Variable; 22] = [
     var("voyageur.prenom", "Prénom du voyageur"),
     var("voyageur.nom", "Nom du voyageur"),
     var("sejour.reference", "Référence"),
@@ -254,6 +260,7 @@ const COMMON: [Variable; 21] = [
     var("regles.heure_depart", "Départ avant"),
     var("regles.paiement", "Comment payer"),
     var("lien_suivi", "Lien de suivi"),
+    var("lien_avis", "Lien pour donner son avis"),
 ];
 
 /// Variables only the owners' templates may use.
@@ -278,18 +285,39 @@ const CONTACT_OWNERS_ONLY: [Variable; 3] = [
     var("lien_admin", "Lien vers les messages reçus (admin)"),
 ];
 
+/// Variables of the review templates (F015).
+const REVIEW: [Variable; 3] = [
+    var("avis.voyageur", "Prénom du voyageur"),
+    var("avis.sejour", "Dates du séjour"),
+    var("avis.note", "Note sur 10"),
+];
+
+/// Variables of the owners' review templates only.
+const REVIEW_OWNERS_ONLY: [Variable; 4] = [
+    var("avis.texte", "Commentaire"),
+    var("avis.message_prive", "Message privé"),
+    var("avis.alerte", "Alerte note basse"),
+    var("lien_admin", "Lien vers les avis (admin)"),
+];
+
 /// Variables the template `code` may use, in the order of the buttons.
 #[must_use]
 pub fn variables_of(code: &str, recipient: Recipient) -> Vec<Variable> {
     match TemplateKind::parse(code) {
         Some(TemplateKind::ContactReceived) => CONTACT.to_vec(),
         Some(TemplateKind::ContactMessage) => [&CONTACT[..], &CONTACT_OWNERS_ONLY].concat(),
+        Some(TemplateKind::NewReview | TemplateKind::ReviewWaiting) => {
+            [&REVIEW[..], &REVIEW_OWNERS_ONLY].concat()
+        }
+        Some(TemplateKind::ReviewRefused) => {
+            [&REVIEW[..], &[var("avis.motif", "Raison du refus")]].concat()
+        }
         _ => recipient.variables(),
     }
 }
 
 impl TemplateKind {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 11] = [
         Self::BookingConfirmed,
         Self::NewBooking,
         Self::DepositLate,
@@ -298,6 +326,9 @@ impl TemplateKind {
         Self::BookingCancelled,
         Self::ContactReceived,
         Self::ContactMessage,
+        Self::NewReview,
+        Self::ReviewWaiting,
+        Self::ReviewRefused,
     ];
 
     /// Stored name.
@@ -312,6 +343,9 @@ impl TemplateKind {
             Self::BookingCancelled => "cancellation",
             Self::ContactReceived => "contact_received",
             Self::ContactMessage => "contact_message",
+            Self::NewReview => "new_review",
+            Self::ReviewWaiting => "review_waiting",
+            Self::ReviewRefused => "review_refused",
         }
     }
 
@@ -326,10 +360,14 @@ impl TemplateKind {
             Self::BookingConfirmed
             | Self::BalanceReminder
             | Self::BookingCancelled
-            | Self::ContactReceived => Recipient::Guest,
-            Self::NewBooking | Self::DepositLate | Self::BalanceLate | Self::ContactMessage => {
-                Recipient::Owners
-            }
+            | Self::ContactReceived
+            | Self::ReviewRefused => Recipient::Guest,
+            Self::NewBooking
+            | Self::DepositLate
+            | Self::BalanceLate
+            | Self::ContactMessage
+            | Self::NewReview
+            | Self::ReviewWaiting => Recipient::Owners,
         }
     }
 }

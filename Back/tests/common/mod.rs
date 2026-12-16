@@ -13,6 +13,7 @@ use gite_api::application::bookings::BookingService;
 use gite_api::application::contact::ContactService;
 use gite_api::application::media::MediaSettings;
 use gite_api::application::messaging::MessagingService;
+use gite_api::application::reviews::ReviewService;
 use gite_api::config::{BookingConfig, ContactConfig, PaymentProvider};
 use gite_api::domain::auth::{Password, SessionPolicy};
 use gite_api::domain::media::{ImageSettings, UploadLimits};
@@ -49,6 +50,8 @@ pub struct TestApp {
     pub bookings: Arc<BookingService>,
     /// Contact form use cases, to forget the old messages by hand (F017).
     pub contact: Arc<ContactService>,
+    /// Review use cases, to remind of the waiting ones by hand (F015).
+    pub reviews: Arc<ReviewService>,
     pub pool: MySqlPool,
 }
 
@@ -132,6 +135,7 @@ impl TestApp {
             messaging: state.messaging.clone(),
             bookings: state.bookings.clone(),
             contact: state.contact.clone(),
+            reviews: state.reviews.clone(),
             router: router(state),
             _container: container,
             media_dir,
