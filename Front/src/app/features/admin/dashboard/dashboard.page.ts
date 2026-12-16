@@ -7,6 +7,7 @@ import { LOGIN_PATH } from '../../../core/auth/auth.guard';
 import { AuthStore } from '../../../core/auth/auth.store';
 import { ContactMessagesApi } from '../contact/data-access/contact-messages.api';
 import { MessagingApi } from '../messaging/data-access/messaging.api';
+import { ReviewsAdminApi } from '../reviews/data-access/reviews-admin.api';
 
 /** Admin home: entry points to the admin features (the full dashboard comes later). */
 @Component({
@@ -29,6 +30,16 @@ import { MessagingApi } from '../messaging/data-access/messaging.api';
               class="rounded bg-primary px-1.5 text-xs text-primary-foreground"
               data-testid="unread"
               >{{ unreadMessages() }} non lu{{ unreadMessages() > 1 ? 's' : '' }}</span
+            >
+          }
+        </a>
+        <a hlmBtn variant="outline" routerLink="/admin/avis">
+          Avis
+          @if (waitingReviews() > 0) {
+            <span
+              class="rounded bg-primary px-1.5 text-xs text-primary-foreground"
+              data-testid="waiting-reviews"
+              >{{ waitingReviews() }} à modérer</span
             >
           }
         </a>
@@ -61,14 +72,26 @@ export class DashboardPage {
   private readonly router = inject(Router);
   private readonly messaging = inject(MessagingApi);
   private readonly contact = inject(ContactMessagesApi);
+  private readonly reviews = inject(ReviewsAdminApi);
   /** Failed or to-check messages (F025). */
   protected readonly messageProblems = signal(0);
   /** Messages of the contact form to read (F017). */
   protected readonly unreadMessages = signal(0);
+  /** Reviews waiting for the moderation (F015). */
+  protected readonly waitingReviews = signal(0);
 
   constructor() {
     void this.loadProblems();
     void this.loadUnread();
+    void this.loadWaiting();
+  }
+
+  private async loadWaiting(): Promise<void> {
+    try {
+      this.waitingReviews.set((await firstValueFrom(this.reviews.waiting())).count);
+    } catch {
+      this.waitingReviews.set(0);
+    }
   }
 
   private async loadUnread(): Promise<void> {

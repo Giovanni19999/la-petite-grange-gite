@@ -1,5 +1,6 @@
 import { Lang, PublicBlock } from '../../../public/pages/data-access/pages.models';
 import { PublishSummary, PublishSummaryLine } from '../../../../shared/publish/publish-summary';
+import { REVIEW_SOURCES } from '../../../../shared/reviews/scores';
 import { toPublicImage } from '../../media/data-access/media.api';
 import { Media } from '../../media/data-access/media.models';
 import {
@@ -28,6 +29,7 @@ export const BLOCK_TYPES: readonly { type: BlockType; label: string; description
     description: 'Calendrier, prix par nuit et devis',
   },
   { type: 'contact', label: 'Contact', description: 'Formulaire pour vous écrire' },
+  { type: 'reviews', label: 'Avis', description: 'Avis validés des voyageurs et notes' },
 ];
 
 /** Seconds between two photos of a carousel, by default (F024). */
@@ -116,6 +118,15 @@ export function newBlock(type: BlockType, taken: ReadonlySet<string>): DraftBloc
       return { ...base, type, months: 2 };
     case 'contact':
       return { ...base, type };
+    case 'reviews':
+      return {
+        ...base,
+        type,
+        count: 6,
+        sources: REVIEW_SOURCES.map((source) => source.value),
+        averages: true,
+        layout: 'list',
+      };
   }
 }
 
@@ -280,6 +291,16 @@ export function toPreviewBlock(
       break;
     case 'contact':
       preview = { ...common, type: 'contact' };
+      break;
+    case 'reviews':
+      preview = {
+        ...common,
+        type: 'reviews',
+        count: block.count,
+        sources: block.sources,
+        averages: block.averages,
+        layout: block.layout,
+      };
       break;
   }
   return fallback.length > 0 ? { ...preview, fallback } : preview;

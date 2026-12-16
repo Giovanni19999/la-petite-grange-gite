@@ -1,3 +1,5 @@
+import { ReviewSource } from '../../../../shared/reviews/scores';
+
 /** Language of the public site (ADR-0013). */
 export type Lang = 'fr' | 'en';
 
@@ -101,6 +103,16 @@ export interface ContactBlock extends BlockBase {
   type: 'contact';
 }
 
+/** Reviews chosen by the owners (F015). */
+export interface ReviewsBlock extends BlockBase {
+  type: 'reviews';
+  /** Most reviews shown (1 to 30). */
+  count: number;
+  sources: ReviewSource[];
+  averages: boolean;
+  layout: 'list' | 'carousel';
+}
+
 /** A block with its texts already resolved in the page language by the API. */
 export type PublicBlock =
   | HeroBlock
@@ -111,7 +123,8 @@ export type PublicBlock =
   | ImageBlock
   | CarouselBlock
   | AvailabilityBlock
-  | ContactBlock;
+  | ContactBlock
+  | ReviewsBlock;
 
 export interface PublicPage {
   lang: Lang;

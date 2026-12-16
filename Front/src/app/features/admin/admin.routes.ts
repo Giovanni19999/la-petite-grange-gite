@@ -78,6 +78,11 @@ export const adminRoutes: Routes = [
           import('./contact/contact-messages.page').then((m) => m.ContactMessagesPage),
       },
       {
+        path: 'avis',
+        title: 'Avis - La Petite Grange',
+        loadComponent: () => import('./reviews/reviews.page').then((m) => m.ReviewsPage),
+      },
+      {
         path: 'modeles',
         title: 'Modèles de messages - La Petite Grange',
         loadComponent: () => import('./templates/templates.page').then((m) => m.TemplatesPage),

@@ -9,6 +9,8 @@ function publicPages(lang: 'fr' | 'en'): Routes {
   const booking = () => import('./features/public/booking/booking.page').then((m) => m.BookingPage);
   const tracking = () =>
     import('./features/public/booking/tracking.page').then((m) => m.TrackingPage);
+  const review = () =>
+    import('./features/public/reviews/review-form.page').then((m) => m.ReviewFormPage);
   return [
     {
       path: '',
@@ -20,6 +22,7 @@ function publicPages(lang: 'fr' | 'en'): Routes {
         { path: '', pathMatch: 'full', resolve: { page: pageResolver }, loadComponent: page },
         { path: lang === 'fr' ? 'reserver' : 'book', loadComponent: booking },
         { path: lang === 'fr' ? 'reservation/:token' : 'booking/:token', loadComponent: tracking },
+        { path: lang === 'fr' ? 'avis/:token' : 'review/:token', loadComponent: review },
         { path: ':slug', resolve: { page: pageResolver }, loadComponent: page },
       ],
     },

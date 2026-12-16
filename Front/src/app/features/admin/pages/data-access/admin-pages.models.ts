@@ -1,4 +1,5 @@
 import { Align, Background, Lang, Spacing } from '../../../public/pages/data-access/pages.models';
+import { ReviewSource } from '../../../../shared/reviews/scores';
 
 /** A text in French and English (F002). English falls back to French when empty. */
 export interface Localized {
@@ -86,6 +87,14 @@ export interface DraftContactBlock extends DraftBlockBase {
   type: 'contact';
 }
 
+export interface DraftReviewsBlock extends DraftBlockBase {
+  type: 'reviews';
+  count: number;
+  sources: ReviewSource[];
+  averages: boolean;
+  layout: 'list' | 'carousel';
+}
+
 /** A block as stored in the draft: texts in both languages. */
 export type DraftBlock =
   | DraftHeroBlock
@@ -96,7 +105,8 @@ export type DraftBlock =
   | DraftImageBlock
   | DraftCarouselBlock
   | DraftAvailabilityBlock
-  | DraftContactBlock;
+  | DraftContactBlock
+  | DraftReviewsBlock;
 
 export type BlockType = DraftBlock['type'];
 
