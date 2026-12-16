@@ -1,7 +1,7 @@
 ---
 id: F015
 title: "Reviews: criteria /10, moderation, public owner replies"
-status: frozen
+status: implemented
 version: 2
 adr: [ADR-0009, ADR-0010, ADR-0019, ADR-0021, ADR-0023]
 ---
@@ -108,7 +108,18 @@ Feature: Reviews
 
 | Scenario | Test |
 |---|---|
-| F015-S01 → S12 | to be filled in when implemented |
+| F015-S01 | `Back/src/domain/review.rs::tests::f015_s01_*`, `Back/tests/reviews.rs::f015_s01_*`, `Front/src/app/features/public/reviews/review-form.page.spec.ts` |
+| F015-S02 | `Back/tests/reviews.rs::f015_s01_s02_*`, `Front/src/app/features/admin/reviews/reviews.page.spec.ts` |
+| F015-S03 | `Back/src/domain/review.rs::tests::f015_s03_*`, `Back/tests/reviews.rs::f015_s03_*`, `Front/src/app/shared/reviews/scores.spec.ts`, `Front/src/app/features/admin/reviews/reviews.page.spec.ts`, `Front/src/app/features/public/pages/ui/blocks/reviews-block.spec.ts` |
+| F015-S04 | `Back/src/domain/review.rs::tests::f015_s04_*`, `Back/tests/reviews.rs::f015_s04_*`, `Front/src/app/features/admin/reviews/reviews.page.spec.ts`, `Front/src/app/features/public/pages/ui/blocks/reviews-block.spec.ts` |
+| F015-S05 | `Back/tests/reviews.rs::f015_s04_s05_*`, `Front/src/app/features/admin/reviews/reviews.page.spec.ts` |
+| F015-S06 | `Back/tests/reviews.rs::f015_s01_s02_s06_*`, `Front/src/app/features/admin/reviews/reviews.page.spec.ts`, `Front/src/app/features/public/pages/ui/blocks/reviews-block.spec.ts` |
+| F015-S07 | `Back/src/domain/review.rs::tests::f015_s04_s07_*`, `Back/tests/reviews.rs::f015_s04_s05_s07_*`, `Front/src/app/features/admin/reviews/reviews.page.spec.ts` |
+| F015-S08 | `Back/tests/reviews.rs::f015_s08_*`, `Front/src/app/features/public/reviews/review-form.page.spec.ts` |
+| F015-S09 | `Back/tests/reviews.rs::f015_s09_*`, `Front/src/app/features/admin/reviews/reviews.page.spec.ts` |
+| F015-S10 | `Back/tests/reviews.rs::f015_s10_*`, `Front/src/app/features/admin/dashboard/dashboard.page.spec.ts` |
+| F015-S11 | `Back/src/domain/review.rs::tests::f015_s11_*`, `Back/tests/reviews.rs::f015_s11_*`, `Front/src/app/features/admin/reviews/reviews.page.spec.ts`, `Front/src/app/features/public/pages/ui/blocks/reviews-block.spec.ts` |
+| F015-S12 | `Back/tests/reviews.rs::f015_s03_s12_*`, `Front/src/app/features/admin/reviews/reviews.page.spec.ts` |
 
 ## Changelog
 
