@@ -21,7 +21,7 @@ One sheet per feature, using the [template](000-template.md). A feature is coded
 | [F014](F014-ical-import-export.md) | iCal import / export with Airbnb and Booking, conflict alerts | implemented | 0007, 0010, 0019, 0020, 0022 |
 | [F015](F015-reviews.md) | Reviews: criteria /10, moderation, public owner replies | draft | 0007, 0009, 0010 |
 | [F016](F016-editable-messages.md) | Scheduled and manual messages, owners' own templates, template versions | implemented | 0010, 0015, 0019, 0021, 0023 |
-| [F017](F017-contact-form.md) | Contact form with owner notification (Reply-To) | frozen | 0009, 0010, 0019, 0021 |
+| [F017](F017-contact-form.md) | Contact form with owner notification (Reply-To) | implemented | 0009, 0010, 0019, 0021 |
 | [F018](F018-statistics.md) | Statistics | draft | 0007, 0010 |
 | [F019](F019-listing-content-per-platform.md) | Listing content per platform (assisted mode) | draft | 0007, 0017 |
 | [F020](F020-appearance-themes.md) | Appearance: predefined light themes (blue default) | draft | 0004, 0009, 0013 |
