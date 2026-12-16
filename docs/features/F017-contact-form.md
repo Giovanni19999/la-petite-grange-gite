@@ -1,7 +1,7 @@
 ---
 id: F017
 title: "Contact form with owner notification (Reply-To)"
-status: frozen
+status: implemented
 version: 2
 adr: [ADR-0009, ADR-0010, ADR-0019, ADR-0021]
 ---
@@ -90,7 +90,15 @@ Feature: Contact form
 
 | Scenario | Test |
 |---|---|
-| F017-S01 → S09 | to be filled in when implemented |
+| F017-S01 | `Back/tests/contact.rs::f017_s01_*`, `Front/src/app/features/public/pages/ui/blocks/contact-block.spec.ts` |
+| F017-S02 | `Back/src/domain/contact.rs::tests::f017_s02_*`, `Back/tests/contact.rs::f017_s02_*`, `Back/tests/messaging.rs::f017_s02_*` (real SMTP headers) |
+| F017-S03 | `Back/tests/contact.rs::f017_s03_*` |
+| F017-S04 | `Back/tests/contact.rs::f017_s04_*`, `Front/src/app/features/public/pages/ui/blocks/contact-block.spec.ts` |
+| F017-S05 | `Back/tests/contact.rs::f017_s05_*` |
+| F017-S06 | `Back/tests/contact.rs::f017_s06_*`, `Front/src/app/features/public/pages/ui/blocks/availability-block.spec.ts`, `Front/src/app/features/public/pages/ui/blocks/contact-block.spec.ts` |
+| F017-S07 | `Back/src/domain/contact.rs::tests::f017_s07_*`, `Back/tests/contact.rs::f017_s07_*`, `Front/src/app/features/public/pages/ui/blocks/contact-block.spec.ts` |
+| F017-S08 | `Back/tests/contact.rs::f017_s08_*`, `Front/src/app/features/admin/contact/contact-messages.page.spec.ts`, `Front/src/app/features/admin/dashboard/dashboard.page.spec.ts` |
+| F017-S09 | `Back/tests/contact.rs::f017_s09_*`, `Front/src/app/features/admin/contact/contact-messages.page.spec.ts` |
 
 ## Changelog
 
