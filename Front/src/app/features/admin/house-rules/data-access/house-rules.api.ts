@@ -35,6 +35,13 @@ export interface HouseRules {
   /** Share of what was paid refunded when the guest cancels until then, and after. */
   early_refund_percent: number;
   late_refund_percent: number;
+  /** With online payment, guests may still choose to pay offline (F027). */
+  offline_deposit: boolean;
+  /** The dates are held this many minutes while the guest pays by card. */
+  payment_hold_minutes: number;
+  /** Last-minute stays may be paid by bank transfer, within this many days (F009). */
+  last_minute_transfer: boolean;
+  transfer_days: number;
 }
 
 export interface RuleChangeEntry {

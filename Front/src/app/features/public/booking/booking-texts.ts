@@ -17,7 +17,6 @@ export const BOOKING_TEXT = {
     total: 'Prix du séjour',
     deposit: 'Acompte, à régler dès la réservation',
     balance: (date: string) => `Solde, à régler avant le ${date}`,
-    allAtBooking: 'La totalité est à régler dès la réservation.',
     tax: 'Taxe de séjour, à régler sur place',
     rules: 'Règles du gîte',
     arrivalFrom: (time: string) => `Arrivée à partir de ${time}`,
@@ -28,6 +27,33 @@ export const BOOKING_TEXT = {
     noOnlinePayment:
       'Pas de paiement en ligne : votre réservation est confirmée tout de suite, vous réglez l’acompte puis le solde comme indiqué ci-dessous.',
     document: 'Le RIB est joint à l’e-mail de confirmation.',
+    payTitle: 'Votre paiement',
+    allNow: 'Arrivée proche : tout le séjour se règle en une fois',
+    choices: {
+      card: (amount: string) => `Par carte, maintenant : ${amount}`,
+      transfer: (amount: string, due: string) =>
+        `Par virement de ${amount}, reçu au plus tard le ${due}`,
+      offline: (amount: string) => `Virement, chèque… (hors ligne) : acompte de ${amount}`,
+    },
+    cardNote: (minutes: number) =>
+      `Vous payez sur la page sécurisée de Stripe. Vos dates sont gardées ${minutes} minutes pendant le paiement.`,
+    transferNote:
+      'Vos dates sont bloquées tout de suite. Les instructions vous sont envoyées par e-mail.',
+    goPay: (amount: string) => `Réserver et payer ${amount}`,
+    noPayment:
+      'Votre arrivée est trop proche pour que le paiement arrive à temps. Écrivez-nous, nous vous répondrons au plus vite.',
+    contact: 'Nous contacter pour ces dates',
+    held: (time: string) =>
+      `Vos dates sont gardées jusqu’à ${time}. La réservation est confirmée dès que le paiement est reçu.`,
+    checking:
+      'Nous attendons la confirmation de votre paiement. Si vous venez de payer, actualisez la page dans un instant.',
+    abandoned: 'Le paiement n’a pas abouti, les dates ont été libérées. Rien ne vous a été débité.',
+    bookAgain: 'Choisir à nouveau mes dates',
+    transferDue: (amount: string, due: string) =>
+      `Virement de ${amount} attendu au plus tard le ${due}.`,
+    payCard: (amount: string) => `Payer ${amount} par carte`,
+    giveUp: 'Renoncer à ces dates',
+    giveUpSure: 'Renoncer au paiement et libérer les dates ?',
     details: 'Vos coordonnées',
     firstName: 'Prénom',
     lastName: 'Nom',
@@ -53,6 +79,9 @@ export const BOOKING_TEXT = {
       `Merci ! Votre réservation ${reference} est confirmée. Un e-mail de confirmation vous a été envoyé.`,
     reference: 'Référence',
     status: {
+      en_paiement: 'Paiement en cours',
+      paiement_abandonne: 'Paiement non abouti',
+      attente_virement: 'Virement attendu',
       confirmee: 'Confirmée, acompte attendu',
       acompte_recu: 'Confirmée, acompte reçu',
       soldee: 'Confirmée, tout est payé',
@@ -79,7 +108,6 @@ export const BOOKING_TEXT = {
     total: 'Price of the stay',
     deposit: 'Deposit, to pay at booking',
     balance: (date: string) => `Balance, to pay by ${date}`,
-    allAtBooking: 'The full amount is to pay at booking.',
     tax: 'Tourist tax, paid on arrival',
     rules: 'House rules',
     arrivalFrom: (time: string) => `Arrival from ${time}`,
@@ -90,6 +118,32 @@ export const BOOKING_TEXT = {
     noOnlinePayment:
       'No online payment: your booking is confirmed at once, you pay the deposit then the balance as explained below.',
     document: 'The bank details are attached to the confirmation email.',
+    payTitle: 'Your payment',
+    allNow: 'Arrival soon: the whole stay is paid at once',
+    choices: {
+      card: (amount: string) => `By card, now: ${amount}`,
+      transfer: (amount: string, due: string) =>
+        `By bank transfer of ${amount}, received by ${due}`,
+      offline: (amount: string) => `Transfer, cheque… (offline): deposit of ${amount}`,
+    },
+    cardNote: (minutes: number) =>
+      `You pay on Stripe’s secure page. Your dates are held for ${minutes} minutes during the payment.`,
+    transferNote: 'Your dates are blocked at once. The instructions are sent to you by email.',
+    goPay: (amount: string) => `Book and pay ${amount}`,
+    noPayment:
+      'Your arrival is too soon for a payment to reach us in time. Write to us, we will answer as quickly as we can.',
+    contact: 'Contact us about these dates',
+    held: (time: string) =>
+      `Your dates are held until ${time}. The booking is confirmed as soon as the payment is received.`,
+    checking:
+      'We are waiting for the confirmation of your payment. If you have just paid, refresh the page in a moment.',
+    abandoned:
+      'The payment was not completed and the dates were released. You have not been charged.',
+    bookAgain: 'Choose my dates again',
+    transferDue: (amount: string, due: string) => `Transfer of ${amount} expected by ${due}.`,
+    payCard: (amount: string) => `Pay ${amount} by card`,
+    giveUp: 'Give up these dates',
+    giveUpSure: 'Give up the payment and release the dates?',
     details: 'Your details',
     firstName: 'First name',
     lastName: 'Last name',
@@ -115,6 +169,9 @@ export const BOOKING_TEXT = {
       `Thank you! Your booking ${reference} is confirmed. A confirmation email has been sent to you.`,
     reference: 'Reference',
     status: {
+      en_paiement: 'Payment in progress',
+      paiement_abandonne: 'Payment not completed',
+      attente_virement: 'Transfer expected',
       confirmee: 'Confirmed, deposit expected',
       acompte_recu: 'Confirmed, deposit received',
       soldee: 'Confirmed, fully paid',

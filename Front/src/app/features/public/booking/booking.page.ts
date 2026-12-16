@@ -17,7 +17,8 @@ import { AvailabilityApi, Quote } from '../pages/data-access/availability.api';
 import { CurrentPage } from '../pages/data-access/current-page';
 import { Lang } from '../pages/data-access/pages.models';
 import { BOOKING_TEXT, clock, longDate, money } from './booking-texts';
-import { BookingApi, BookingInfo, GuestDetails } from './data-access/booking.api';
+import { Redirect } from '../../../shared/redirect';
+import { BookingApi, BookingInfo, GuestDetails, PaymentChoice } from './data-access/booking.api';
 
 interface ApiError {
   error?: { code?: string; message?: string; details?: string[] };
@@ -53,8 +54,8 @@ const LABELS: Record<
 };
 
 /**
- * Direct booking page (F007, ADR-0020): the quote recomputed by the API, the house rules and how
- * to pay, the guest's details and the rental terms. Confirmed at once, paid offline.
+ * Direct booking page (F007, F009, F027): the quote recomputed by the API, the house rules, how to
+ * pay, the guest's details and the rental terms. Paid by card on the provider's page, or offline.
  */
 @Component({
   selector: 'app-booking-page',
@@ -98,13 +99,13 @@ const LABELS: Record<
                 }
                 <dt class="font-semibold">{{ t.total }}</dt>
                 <dd class="text-right font-semibold">{{ eur(q.stay_total) }}</dd>
-                <dt>{{ t.deposit }}</dt>
-                <dd class="text-right">{{ eur(q.deposit) }}</dd>
                 @if (q.balance_due) {
+                  <dt>{{ t.deposit }}</dt>
+                  <dd class="text-right">{{ eur(q.deposit) }}</dd>
                   <dt>{{ t.balance(long(q.balance_due)) }}</dt>
                   <dd class="text-right">{{ eur(q.balance) }}</dd>
                 } @else {
-                  <dt class="col-span-2 text-muted-foreground">{{ t.allAtBooking }}</dt>
+                  <dt class="col-span-2 text-muted-foreground">{{ t.allNow }}</dt>
                 }
                 @if (q.tourist_tax > 0) {
                   <dt class="text-muted-foreground">{{ t.tax }}</dt>
@@ -135,17 +136,34 @@ const LABELS: Record<
                 <li data-testid="cancellation">{{ i.cancellation_policy }}</li>
               }
             </ul>
-            <h3 class="mt-3 font-semibold">{{ t.howToPay }}</h3>
-            <p class="text-sm">{{ t.noOnlinePayment }}</p>
-            @if (i.instructions) {
-              <div class="rich-text mt-2 text-sm" [innerHTML]="i.instructions"></div>
-            }
-            @if (i.document) {
-              <p class="mt-2 text-sm">{{ t.document }}</p>
+            @if (choice() === 'offline' || choice() === 'transfer') {
+              <h3 class="mt-3 font-semibold">{{ t.howToPay }}</h3>
+              @if (choices().length === 1 && choice() === 'offline') {
+                <p class="text-sm">{{ t.noOnlinePayment }}</p>
+              }
+              @if (i.instructions) {
+                <div class="rich-text mt-2 text-sm" [innerHTML]="i.instructions"></div>
+              }
+              @if (i.document) {
+                <p class="mt-2 text-sm">{{ t.document }}</p>
+              }
             }
           </section>
 
-          @if (quote()) {
+          @if (quote() && choices().length === 0) {
+            <section class="rounded-lg border p-4" role="alert" data-testid="no-payment">
+              <p>{{ t.noPayment }}</p>
+              @if (quote()?.contact_path; as contact) {
+                <a
+                  class="underline"
+                  fragment="contact"
+                  [routerLink]="contact"
+                  [queryParams]="{ arrival: arrival(), departure: departure() }"
+                  >{{ t.contact }}</a
+                >
+              }
+            </section>
+          } @else if (quote(); as q) {
             <form
               class="flex flex-col gap-4 rounded-lg border p-4"
               aria-labelledby="details-title"
@@ -194,6 +212,34 @@ const LABELS: Record<
                   (input)="note.set(message.value)"
                 ></textarea>
               </label>
+              <fieldset class="flex flex-col gap-2 text-sm" data-testid="payment">
+                <legend class="mb-1 font-semibold">{{ t.payTitle }}</legend>
+                @for (option of choices(); track option) {
+                  @if (choices().length > 1) {
+                    <label class="flex items-start gap-2">
+                      <input
+                        type="radio"
+                        class="mt-0.5 size-4 accent-primary"
+                        name="payment"
+                        required
+                        [value]="option"
+                        [checked]="choice() === option"
+                        (change)="payment.set(option)"
+                      />
+                      {{ choiceText(option, q.deposit) }}
+                    </label>
+                  } @else {
+                    <p>{{ choiceText(option, q.deposit) }}</p>
+                  }
+                }
+                @if (choice() === 'card') {
+                  <p class="text-muted-foreground">
+                    {{ t.cardNote(i.payment?.hold_minutes ?? 0) }}
+                  </p>
+                } @else if (choice() === 'transfer') {
+                  <p class="text-muted-foreground">{{ t.transferNote }}</p>
+                }
+              </fieldset>
               <!-- Left empty by people; robots fill it. -->
               <input
                 #website
@@ -235,7 +281,9 @@ const LABELS: Record<
                   class="inline-flex h-11 items-center rounded-md bg-primary px-6 font-medium text-primary-foreground hover:opacity-90 disabled:opacity-60"
                   [disabled]="busy()"
                 >
-                  {{ busy() ? t.sending : t.confirm }}
+                  {{
+                    busy() ? t.sending : choice() === 'card' ? t.goPay(eur(q.deposit)) : t.confirm
+                  }}
                 </button>
               </div>
             </form>
@@ -260,6 +308,7 @@ export class BookingPage {
   private readonly api = inject(BookingApi);
   private readonly quotes = inject(AvailabilityApi);
   private readonly router = inject(Router);
+  private readonly redirect = inject(Redirect);
   private readonly current = inject(CurrentPage);
   private readonly title = inject(Title);
   private readonly meta = inject(Meta);
@@ -286,6 +335,12 @@ export class BookingPage {
   protected readonly note = signal('');
   protected readonly trap = signal('');
   protected readonly accepted = signal(false);
+  /** Picked by the guest when there are several ways to pay. */
+  protected readonly payment = signal<PaymentChoice | null>(null);
+  protected readonly choices = computed(() => this.info()?.payment?.choices ?? []);
+  protected readonly choice = computed(
+    () => this.payment() ?? (this.choices().length === 1 ? this.choices()[0] : null),
+  );
   protected readonly busy = signal(false);
   protected readonly errors = signal<string[]>([]);
 
@@ -337,6 +392,14 @@ export class BookingPage {
     return clock(minutes);
   }
 
+  /** A way to pay, with what is due at booking. */
+  protected choiceText(choice: PaymentChoice, due: number): string {
+    const texts = this.text().choices;
+    return choice === 'transfer'
+      ? texts.transfer(this.eur(due), this.long(this.info()!.payment!.transfer_due!))
+      : texts[choice](this.eur(due));
+  }
+
   protected termsUrl(info: BookingInfo): string {
     const slug = info.terms?.slug ?? '';
     return this.lang() === 'en' ? `/en/${slug}` : `/${slug}`;
@@ -367,10 +430,13 @@ export class BookingPage {
           arrival_time: this.chosenTime(),
           message: this.note(),
           terms_accepted: this.accepted(),
+          payment: this.choice(),
           website: this.trap(),
         }),
       );
-      if (created) {
+      if (created?.payment_url) {
+        this.redirect.to(created.payment_url);
+      } else if (created) {
         const path =
           this.lang() === 'en' ? ['/en/booking', created.token] : ['/reservation', created.token];
         await this.router.navigate(path, { queryParams: { confirmed: 1 } });

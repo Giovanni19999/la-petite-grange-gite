@@ -30,6 +30,10 @@ const SEED: HouseRules = {
   free_cancellation_days: 30,
   early_refund_percent: 100,
   late_refund_percent: 0,
+  offline_deposit: true,
+  payment_hold_minutes: 30,
+  last_minute_transfer: true,
+  transfer_days: 3,
 };
 
 const PAYMENT: PaymentInfo = {
@@ -118,6 +122,23 @@ describe('F004 house rules page', () => {
     http.expectOne(URL).flush(saved);
     await settle();
     expect(page().textContent).toContain('Règles enregistrées.');
+  });
+
+  it('F009 F027 saves the payment by card and the last-minute transfer', async () => {
+    const page = harness.routeNativeElement as HTMLElement;
+    page.querySelector<HTMLInputElement>('[name="offlineDeposit"]')!.click();
+    const days = page.querySelector<HTMLInputElement>('[name="transferDays"]')!;
+    days.value = '5';
+    days.dispatchEvent(new Event('input'));
+    await TestBed.inject(ApplicationRef).whenStable();
+    page.querySelector<HTMLButtonElement>('form button[type="submit"]')!.click();
+    await TestBed.inject(ApplicationRef).whenStable();
+    const request = http.expectOne({ method: 'PUT', url: URL });
+    const saved = { ...SEED, offline_deposit: false, transfer_days: 5 };
+    expect(request.request.body).toEqual(saved);
+    request.flush(null, { status: 204, statusText: 'No Content' });
+    await new Promise((resolve) => setTimeout(resolve));
+    http.expectOne(URL).flush(saved);
   });
 
   it('F004-S09 a fixed deposit is sent in cents', async () => {

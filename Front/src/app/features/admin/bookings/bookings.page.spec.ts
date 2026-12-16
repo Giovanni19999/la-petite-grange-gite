@@ -23,6 +23,7 @@ const SUMMARY: BookingSummary = {
   paid: 0,
   deposit_late: true,
   balance_late: false,
+  transfer_late: false,
   created_at: '2027-03-01T10:00:00Z',
 };
 
@@ -74,6 +75,9 @@ const DETAIL: BookingDetail = {
   cancelled_by: null,
   refund_due: null,
   refunded: 0,
+  refundable_online: 0,
+  hold_until: null,
+  transfer_due: null,
   cancellation_policy: "Annulation gratuite jusqu'au 11 juin 2027.",
   payments: [],
   events: [{ description: 'Réservation faite en ligne', author: null, at: '2027-03-01T10:00:00Z' }],
@@ -87,6 +91,11 @@ describe('F007 payment state of the list', () => {
     expect(paymentState({ ...SUMMARY, paid: 26_000, balance_late: true })).toBe('Solde en retard');
     expect(paymentState({ ...SUMMARY, paid: 52_000 })).toBe('Tout est payé');
     expect(paymentState({ ...SUMMARY, status: 'annulee' })).toBe('—');
+    expect(paymentState({ ...SUMMARY, status: 'en_paiement' })).toBe('Le voyageur paie par carte');
+    expect(paymentState({ ...SUMMARY, status: 'attente_virement' })).toBe('Virement attendu');
+    expect(paymentState({ ...SUMMARY, status: 'attente_virement', transfer_late: true })).toBe(
+      'Virement en retard',
+    );
   });
 });
 
@@ -124,7 +133,7 @@ describe('F007 bookings screens', () => {
   async function detailLoaded(detail: BookingDetail): Promise<void> {
     http.expectOne('/api/admin/bookings/1').flush(detail);
     await settle();
-    if (detail.status !== 'annulee') {
+    if (detail.status !== 'annulee' && detail.status !== 'en_paiement') {
       http
         .expectOne((request) => request.url === '/api/admin/bookings/1/cancellation')
         .flush({ paid: 24_000, refund_due: 24_000, free_until: '2027-06-11', policy: 'x' });
@@ -235,6 +244,60 @@ describe('F007 bookings screens', () => {
       ...DETAIL,
       amounts: { ...DETAIL.amounts, balance_due: '2027-06-20' },
     });
+  });
+
+  it('F027-S09 refunds by card after confirmation', async () => {
+    const paid = {
+      ...DETAIL,
+      status: 'acompte_recu' as const,
+      refundable_online: 24_000,
+      amounts: { ...DETAIL.amounts, paid: 24_000 },
+    };
+    await openDetail(paid);
+    const amount = page().querySelector<HTMLInputElement>('[name="onlineAmount"]')!;
+    amount.value = '100';
+    const ask = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    button('Rembourser par carte').click();
+    await settle();
+    ask.mockReturnValue(true);
+    button('Rembourser par carte').click();
+    await settle();
+    const request = http.expectOne('/api/admin/bookings/1/online-refunds');
+    expect(request.request.body).toEqual({ amount: 10_000, note: '' });
+    request.flush(null, { status: 204, statusText: 'No Content' });
+    await settle();
+    await detailLoaded({ ...paid, refunded: 10_000, refundable_online: 14_000 });
+    ask.mockRestore();
+  });
+
+  it('F027 a booking being paid can be neither cancelled nor paid by hand', async () => {
+    await openDetail({
+      ...DETAIL,
+      status: 'en_paiement',
+      hold_until: '2027-03-01T10:30:00Z',
+    });
+    expect(page().querySelector('[data-testid="hold"]')).not.toBeNull();
+    expect(page().querySelector('[data-testid="cancel"]')).toBeNull();
+    expect(page().querySelector('[name="amount"]')).toBeNull();
+  });
+
+  it('F009-S07 grants more time for the transfer', async () => {
+    const waiting = {
+      ...DETAIL,
+      status: 'attente_virement' as const,
+      transfer_due: '2027-07-04',
+      amounts: { ...DETAIL.amounts, balance_due: null },
+    };
+    await openDetail(waiting);
+    expect(page().querySelector('[data-testid="transfer"]')!.textContent).toContain('480');
+    page().querySelector<HTMLInputElement>('[name="balanceDue"]')!.value = '2027-07-06';
+    button('Accorder un délai').click();
+    await settle();
+    const request = http.expectOne('/api/admin/bookings/1/balance-due');
+    expect(request.request.body).toEqual({ balance_due: '2027-07-06' });
+    request.flush(null, { status: 204, statusText: 'No Content' });
+    await settle();
+    await detailLoaded({ ...waiting, transfer_due: '2027-07-06' });
   });
 
   it('F010-S04 shows the refund due for the chosen side', async () => {
