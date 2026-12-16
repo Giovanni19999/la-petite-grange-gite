@@ -212,6 +212,15 @@ fn public_block(block: &Block, lang: Lang, images: &ImageMap) -> Value {
         }),
         BlockKind::Availability { months } => json!({ "type": "availability", "months": months }),
         BlockKind::Contact {} => json!({ "type": "contact" }),
+        BlockKind::Reviews {
+            count,
+            sources,
+            averages,
+            layout,
+        } => json!({
+            "type": "reviews", "count": count, "sources": sources, "averages": averages,
+            "layout": layout,
+        }),
     };
     if let Value::Object(map) = &mut value {
         map.insert("id".into(), json!(block.id));

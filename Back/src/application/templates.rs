@@ -601,6 +601,29 @@ pub fn sample_values(lang: Lang, site_url: &str) -> MessageValues {
         ("regles.heure_depart", "10:00".to_owned()),
         ("lien_suivi", format!("{site}/reservation/exemple")),
         ("lien_admin", format!("{site}/admin/reservations/1")),
+        (
+            "lien_avis",
+            pick(
+                &format!("{site}/avis/exemple"),
+                &format!("{site}/en/review/exemple"),
+            ),
+        ),
+        ("avis.voyageur", "Camille".to_owned()),
+        (
+            "avis.sejour",
+            pick(
+                "du 10 juillet 2027 au 14 juillet 2027",
+                "from 10 July 2027 to 14 July 2027",
+            ),
+        ),
+        ("avis.note", pick("6,5/10", "6.5/10")),
+        ("avis.texte", pick("Très bon séjour.", "A lovely stay.")),
+        ("avis.message_prive", pick("(aucun)", "(none)")),
+        (
+            "avis.alerte",
+            "Attention : note basse, sous 7,0/10.".to_owned(),
+        ),
+        ("avis.motif", pick("données personnelles", "personal data")),
         ("visiteur.nom", "Camille Exemple".to_owned()),
         ("visiteur.email", "camille@example.test".to_owned()),
         (
@@ -631,6 +654,7 @@ pub fn sample_values(lang: Lang, site_url: &str) -> MessageValues {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use crate::domain::templates::TemplateKind;
 
     fn template(lang: Lang, channel: Channel, body: &str) -> StoredTemplate {
         StoredTemplate {
@@ -727,8 +751,10 @@ mod tests {
     fn previews_have_a_sample_of_every_variable() {
         for lang in Lang::ALL {
             let samples = sample_values(lang, "https://example.test");
-            let contact = variables_of("contact_message", Recipient::Owners);
-            for variable in Recipient::Owners.variables().into_iter().chain(contact) {
+            let site = TemplateKind::ALL
+                .into_iter()
+                .flat_map(|kind| variables_of(kind.as_str(), kind.recipient()));
+            for variable in Recipient::Owners.variables().into_iter().chain(site) {
                 let rendered = render(&format!("{{{{ {} }}}}", variable.name), &samples, false);
                 assert!(
                     rendered.is_ok_and(|text| !text.is_empty()),

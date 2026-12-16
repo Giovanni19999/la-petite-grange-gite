@@ -4,6 +4,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 
+use crate::domain::review::ReviewSource;
 use serde::{Deserialize, Serialize};
 
 /// Language of the site.
@@ -247,6 +248,37 @@ pub enum BlockKind {
     },
     /// Contact form (F017).
     Contact {},
+    /// Reviews chosen by the owners (F015).
+    Reviews {
+        /// Most reviews shown.
+        #[serde(default = "default_reviews")]
+        count: u8,
+        #[serde(default = "every_source")]
+        sources: Vec<ReviewSource>,
+        /// Show the average of each source.
+        #[serde(default = "default_true")]
+        averages: bool,
+        #[serde(default)]
+        layout: ReviewLayout,
+    },
+}
+
+/// How the reviews are laid out.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewLayout {
+    #[default]
+    List,
+    /// One row, swiped by hand.
+    Carousel,
+}
+
+fn default_reviews() -> u8 {
+    6
+}
+
+fn every_source() -> Vec<ReviewSource> {
+    ReviewSource::ALL.to_vec()
 }
 
 fn align_left() -> Align {
@@ -327,6 +359,8 @@ pub enum ContentError {
     GalleryColumns(String),
     #[error("le calendrier « {0} » affiche de 1 à 3 mois")]
     AvailabilityMonths(String),
+    #[error("le bloc d'avis « {0} » affiche de 1 à {MAX_REVIEWS} avis, d'une source au moins")]
+    Reviews(String),
     #[error("l'assombrissement du bloc « {0} » doit être entre 0 et {max} %", max = MAX_DARKEN)]
     Darken(String),
     #[error("lien du bouton invalide dans le bloc « {0} »")]
@@ -341,6 +375,8 @@ pub enum ContentError {
     CarouselInterval(String),
 }
 
+/// Most reviews of a block (F015).
+pub const MAX_REVIEWS: u8 = 30;
 /// Maximum darkening of a hero image (readability of the text on top).
 pub const MAX_DARKEN: u8 = 80;
 /// Number of photos of a hero carousel (F024).
@@ -415,7 +451,8 @@ impl PageContent {
                 BlockKind::Text { .. }
                 | BlockKind::Columns { .. }
                 | BlockKind::Availability { .. }
-                | BlockKind::Contact {} => Vec::new(),
+                | BlockKind::Contact {}
+                | BlockKind::Reviews { .. } => Vec::new(),
             };
             for id in used {
                 if !ids.contains(&id) {
@@ -473,6 +510,11 @@ impl PageContent {
                 }
                 BlockKind::Availability { months } if !(1..=3).contains(months) => {
                     errors.push(ContentError::AvailabilityMonths(block.id.clone()));
+                }
+                BlockKind::Reviews { count, sources, .. }
+                    if !(1..=MAX_REVIEWS).contains(count) || sources.is_empty() =>
+                {
+                    errors.push(ContentError::Reviews(block.id.clone()));
                 }
                 BlockKind::Carousel {
                     images, interval, ..
@@ -551,7 +593,8 @@ impl PageContent {
                 | BlockKind::Image { .. }
                 | BlockKind::Carousel { .. }
                 | BlockKind::Availability { .. }
-                | BlockKind::Contact {} => {}
+                | BlockKind::Contact {}
+                | BlockKind::Reviews { .. } => {}
             }
         }
         self
@@ -595,7 +638,8 @@ impl Block {
             | BlockKind::Image { .. }
             | BlockKind::Carousel { .. }
             | BlockKind::Availability { .. }
-            | BlockKind::Contact {} => Vec::new(),
+            | BlockKind::Contact {}
+            | BlockKind::Reviews { .. } => Vec::new(),
         }
     }
 }
@@ -784,6 +828,35 @@ mod tests {
         ])))
         .unwrap_err();
         assert_eq!(errors, vec![ContentError::AvailabilityMonths("a".into())]);
+    }
+
+    #[test]
+    fn f015_reviews_block_has_defaults_and_is_checked() {
+        let content = PageContent::parse(&page(json!([{ "id": "a", "type": "reviews" }]))).unwrap();
+        assert_eq!(
+            content.blocks[0].kind,
+            BlockKind::Reviews {
+                count: 6,
+                sources: ReviewSource::ALL.to_vec(),
+                averages: true,
+                layout: ReviewLayout::List,
+            }
+        );
+        for wrong in [
+            json!({ "count": 31 }),
+            json!({ "count": 0 }),
+            json!({ "sources": [] }),
+        ] {
+            let mut block = json!({ "id": "a", "type": "reviews" });
+            block
+                .as_object_mut()
+                .unwrap()
+                .extend(wrong.as_object().unwrap().clone());
+            assert_eq!(
+                PageContent::parse(&page(json!([block]))).unwrap_err(),
+                vec![ContentError::Reviews("a".into())]
+            );
+        }
     }
 
     #[test]

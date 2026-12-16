@@ -134,6 +134,8 @@ pub(crate) enum Origin {
     Booking(u64),
     /// Deleted with this contact message (F017).
     Contact(u64),
+    /// Deleted with this review (F015).
+    Review(u64),
 }
 
 /// Queues a message unless its key is already queued; true if added. Used by other
@@ -148,10 +150,11 @@ pub(crate) async fn insert_message<'e>(
     now: OffsetDateTime,
     origin: Origin,
 ) -> anyhow::Result<bool> {
-    let (booking, contact) = match origin {
-        Origin::Site => (None, None),
-        Origin::Booking(id) => (Some(id), None),
-        Origin::Contact(id) => (None, Some(id)),
+    let (booking, contact, review) = match origin {
+        Origin::Site => (None, None, None),
+        Origin::Booking(id) => (Some(id), None, None),
+        Origin::Contact(id) => (None, Some(id), None),
+        Origin::Review(id) => (None, None, Some(id)),
     };
     let (subject, text, html, attachments, reply_to) = match &message.content {
         Content::Email {
@@ -173,8 +176,9 @@ pub(crate) async fn insert_message<'e>(
     };
     let result = sqlx::query(
         "INSERT IGNORE INTO outgoing_messages (message_key, channel, recipient, subject, \
-         body_text, body_html, attachments, reply_to, booking_id, contact_message_id, status, \
-         attempts, next_attempt_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?)",
+         body_text, body_html, attachments, reply_to, booking_id, contact_message_id, \
+         review_id, status, attempts, next_attempt_at, created_at) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?)",
     )
     .bind(&message.key)
     .bind(message.content.channel().as_str())
@@ -186,6 +190,7 @@ pub(crate) async fn insert_message<'e>(
     .bind(reply_to)
     .bind(booking)
     .bind(contact)
+    .bind(review)
     .bind(to_db(now))
     .bind(to_db(now))
     .execute(executor)
