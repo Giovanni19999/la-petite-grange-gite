@@ -13,6 +13,7 @@ import { Media } from '../../media/data-access/media.models';
 import { MediaStore } from '../../media/data-access/media.store';
 import { MediaPickerDialog } from '../../media/ui/media-picker-dialog';
 import { Choice, ChoiceGroup } from '../../../../shared/choice/choice-group';
+import { REVIEW_SOURCES, ReviewSource } from '../../../../shared/reviews/scores';
 
 const ALIGNS: readonly Choice<'left' | 'center' | 'right'>[] = [
   { value: 'left', label: 'Gauche' },
@@ -62,6 +63,13 @@ const AVAILABILITY_MONTHS: readonly Choice<number>[] = [
   { value: 2, label: '2' },
   { value: 3, label: '3' },
 ];
+/** Presentation of the reviews (F015). */
+const REVIEW_LAYOUTS: readonly Choice<'list' | 'carousel'>[] = [
+  { value: 'list', label: 'Liste' },
+  { value: 'carousel', label: 'Carrousel' },
+];
+/** Most reviews of a block, as checked by the API (F015). */
+const MAX_REVIEWS = 30;
 const IMAGE_WIDTHS: readonly Choice<'narrow' | 'wide' | 'full'>[] = [
   { value: 'narrow', label: 'Étroite' },
   { value: 'wide', label: 'Large' },
@@ -365,6 +373,55 @@ const MAX_COLUMNS = 4;
             textes des e-mails se règlent dans « Modèles de messages ».
           </p>
         }
+        @case ('reviews') {
+          <p class="text-sm text-muted-foreground">
+            Les avis validés et cochés « Afficher sur le site » dans « Avis », du plus récent au
+            plus ancien.
+          </p>
+          <label class="flex flex-col gap-1 text-sm">
+            Nombre d'avis au maximum (1 à {{ maxReviews }})
+            <input
+              #reviewCount
+              class="h-9 w-20 rounded-md border border-input px-2"
+              type="number"
+              name="review-count"
+              min="1"
+              [max]="maxReviews"
+              [value]="b.count"
+              (change)="setReviewCount(reviewCount)"
+            />
+          </label>
+          <fieldset class="text-sm">
+            <legend class="mb-1">Sources</legend>
+            @for (source of reviewSources; track source.value) {
+              <label class="mr-3 inline-flex items-center gap-1">
+                <input
+                  #picked
+                  type="checkbox"
+                  [checked]="b.sources.includes(source.value)"
+                  [disabled]="b.sources.length === 1 && b.sources.includes(source.value)"
+                  (change)="pickSource(b.sources, source.value, picked.checked)"
+                />
+                {{ source.fr }}
+              </label>
+            }
+          </fieldset>
+          <label class="flex items-center gap-2 text-sm">
+            <input
+              #averages
+              type="checkbox"
+              [checked]="b.averages"
+              (change)="patch({ averages: averages.checked })"
+            />
+            Afficher la moyenne de chaque source
+          </label>
+          <app-choice-group
+            legend="Présentation"
+            [choices]="reviewLayouts"
+            [value]="b.layout"
+            (changed)="patch({ layout: $event })"
+          />
+        }
       }
 
       <hr />
@@ -576,6 +633,9 @@ export class BlockPanel {
   protected readonly heroModes = HERO_MODES;
   protected readonly imageWidths = IMAGE_WIDTHS;
   protected readonly availabilityMonths = AVAILABILITY_MONTHS;
+  protected readonly maxReviews = MAX_REVIEWS;
+  protected readonly reviewSources = REVIEW_SOURCES;
+  protected readonly reviewLayouts = REVIEW_LAYOUTS;
   protected readonly intervalMin = INTERVAL_MIN;
   protected readonly intervalMax = INTERVAL_MAX;
   protected readonly label = blockLabel;
@@ -590,6 +650,24 @@ export class BlockPanel {
 
   protected mediaOf(id: number): Media | undefined {
     return this.media.byId().get(id);
+  }
+
+  protected setReviewCount(field: HTMLInputElement): void {
+    const count = Math.min(MAX_REVIEWS, Math.max(1, Math.round(Number(field.value)) || 1));
+    field.value = String(count);
+    this.patch({ count });
+  }
+
+  protected pickSource(
+    sources: readonly ReviewSource[],
+    source: ReviewSource,
+    picked: boolean,
+  ): void {
+    this.patch({
+      sources: REVIEW_SOURCES.map((entry) => entry.value).filter((value) =>
+        value === source ? picked : sources.includes(value),
+      ),
+    });
   }
 
   protected thumbnail(media: Media): string {

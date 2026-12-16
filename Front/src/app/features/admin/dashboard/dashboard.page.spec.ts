@@ -19,4 +19,20 @@ describe('admin home', () => {
     const badge = fixture.nativeElement.querySelector('[data-testid="unread"]') as HTMLElement;
     expect(badge.textContent).toContain('2 non lus');
   });
+
+  it('F015-S10 shows how many reviews wait for the moderation', async () => {
+    TestBed.configureTestingModule({
+      providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+    });
+    const fixture = TestBed.createComponent(DashboardPage);
+    const http = TestBed.inject(HttpTestingController);
+    http.expectOne('/api/admin/reviews/waiting').flush({ count: 1 });
+    http.match(() => true).forEach((request) => request.flush({ count: 0 }));
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const page = fixture.nativeElement as HTMLElement;
+    expect(page.querySelector('[data-testid="waiting-reviews"]')!.textContent).toContain(
+      '1 à modérer',
+    );
+  });
 });
