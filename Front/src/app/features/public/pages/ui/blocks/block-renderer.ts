@@ -12,6 +12,7 @@ import {
   TextBlockView,
   TextImageBlockView,
 } from './blocks';
+import { ContactBlockView } from './contact-block';
 
 /**
  * Block registry (ADR-0009): picks the component of each block type. A new block type is a
@@ -30,6 +31,7 @@ import {
     ImageBlockView,
     CarouselBlockView,
     AvailabilityBlockView,
+    ContactBlockView,
   ],
   template: `
     @let b = block();
@@ -66,6 +68,9 @@ import {
           }
           @case ('availability') {
             <app-availability-block [block]="b" />
+          }
+          @case ('contact') {
+            <app-contact-block />
           }
         }
       </app-block-frame>

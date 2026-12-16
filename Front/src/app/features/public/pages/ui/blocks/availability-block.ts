@@ -55,6 +55,7 @@ const TEXT = {
     calendar: 'Disponibilités et prix par nuit',
     perNight: 'par nuit',
     book: 'Réserver ces dates',
+    question: 'Une question sur ces dates ?',
   },
   en: {
     previous: 'Previous month',
@@ -86,6 +87,7 @@ const TEXT = {
     calendar: 'Availability and nightly prices',
     perNight: 'per night',
     book: 'Book these dates',
+    question: 'A question about these dates?',
   },
 };
 
@@ -326,6 +328,19 @@ function firstOf({ year, month }: Month): IsoDate {
             >
               {{ t.book }}
             </a>
+          }
+          @if (q.contact_path) {
+            <p class="mt-4 text-sm">
+              <a
+                class="underline"
+                data-testid="question"
+                fragment="contact"
+                [routerLink]="q.contact_path"
+                [queryParams]="{ arrival: arrival(), departure: departure() }"
+              >
+                {{ t.question }}
+              </a>
+            </p>
           }
         } @else if (quoteError()) {
           <p class="text-sm text-destructive" role="alert">{{ t.error }}</p>

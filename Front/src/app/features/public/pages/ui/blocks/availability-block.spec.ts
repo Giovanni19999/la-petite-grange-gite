@@ -116,6 +116,7 @@ describe('F004 availability block', () => {
       balance: 0,
       balance_due: null,
       tourist_tax: 1_122,
+      contact_path: '/contact',
     });
     await settle();
     expect(dayButton(addDays(TODAY, 6)).getAttribute('aria-pressed')).toBe('true');
@@ -129,6 +130,10 @@ describe('F004 availability block', () => {
     const book = root().querySelector<HTMLAnchorElement>('[data-testid="book"]')!;
     expect(book.getAttribute('href')).toBe(
       `/reserver?arrival=${arrival}&departure=${departure}&adults=2&children=0`,
+    );
+    // F017-S06: a question about the same dates.
+    expect(root().querySelector('[data-testid="question"]')!.getAttribute('href')).toBe(
+      `/contact?arrival=${arrival}&departure=${departure}#contact`,
     );
   });
 
@@ -159,6 +164,7 @@ describe('F004 availability block', () => {
       balance: 36_000,
       balance_due: addDays(arrival, -30),
       tourist_tax: 0,
+      contact_path: null,
     });
     http.expectOne('/api/quote').flush(quoteOf(false));
     await settle();

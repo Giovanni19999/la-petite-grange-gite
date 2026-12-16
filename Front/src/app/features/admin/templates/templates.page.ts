@@ -341,7 +341,7 @@ export function momentFrom(draft: SettingsDraft): Moment | string {
 
               <div class="flex flex-wrap gap-4 text-sm">
                 <div class="flex gap-1" role="group" aria-label="Canal">
-                  @for (channel of channels; track channel.value) {
+                  @for (channel of usableChannels(); track channel.value) {
                     <button
                       hlmBtn
                       size="sm"
@@ -550,6 +550,12 @@ export class TemplatesPage {
       (text) => text.channel === key?.channel && text.lang === key?.lang,
     );
   });
+  /** Some templates have no SMS, such as the acknowledgement of a contact message (F017). */
+  protected readonly usableChannels = computed(() =>
+    this.channels.filter((channel) =>
+      this.current()?.texts.some((text) => text.channel === channel.value),
+    ),
+  );
   protected readonly changed = computed(() => this.text()?.changed ?? false);
   protected readonly dirty = computed(() => {
     const text = this.text();

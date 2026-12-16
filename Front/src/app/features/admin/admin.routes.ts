@@ -72,6 +72,12 @@ export const adminRoutes: Routes = [
         loadComponent: () => import('./ical/ical.page').then((m) => m.IcalPage),
       },
       {
+        path: 'messages-recus',
+        title: 'Messages reçus - La Petite Grange',
+        loadComponent: () =>
+          import('./contact/contact-messages.page').then((m) => m.ContactMessagesPage),
+      },
+      {
         path: 'modeles',
         title: 'Modèles de messages - La Petite Grange',
         loadComponent: () => import('./templates/templates.page').then((m) => m.TemplatesPage),
