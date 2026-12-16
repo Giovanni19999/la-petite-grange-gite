@@ -2,9 +2,10 @@
 //! payment instructions and message templates. Personal data only go to signed-in owners and
 //! to the guest holding the tracking token.
 
+use axum::body::Bytes;
 use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::{DefaultBodyLimit, Multipart, Path, Query, State};
-use axum::http::{StatusCode, header};
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
@@ -19,10 +20,12 @@ use crate::application::bookings::{
     MAX_DOCUMENT_BYTES, PaymentInfo, PaymentInput,
 };
 use crate::application::messaging::QueuedMessage;
+use crate::application::online_payments::PaymentWebhookError;
 use crate::domain::booking::{BookingStatus, CancelledBy, Guest, cancellation_text};
 use crate::domain::house_rules::arrival_slots;
 use crate::domain::messaging::Content;
 use crate::domain::page::{Lang, Localized};
+use crate::domain::payment::{PaymentChoice, PaymentTerms};
 use crate::domain::quote::StayRequest;
 use crate::http::auth::{AdminUser, ClientIp};
 use crate::http::error::ApiError;
@@ -36,6 +39,9 @@ pub fn public_routes() -> Router<AppState> {
         .route("/api/booking-info", get(info))
         .route("/api/bookings", post(create))
         .route("/api/bookings/{token}", get(track))
+        .route("/api/bookings/{token}/payment", post(pay).delete(give_up))
+        .route("/api/bookings/{token}/payment/check", post(check_payment))
+        .route("/api/payments/webhook", post(payment_webhook))
         .route(
             "/api/bookings/{token}/arrival-time",
             put(change_arrival_time),
@@ -51,6 +57,7 @@ pub fn admin_routes() -> Router<AppState> {
         .route("/{id}/cancel", post(cancel))
         .route("/{id}/cancellation", get(cancellation_preview))
         .route("/{id}/refunds", post(record_refund))
+        .route("/{id}/online-refunds", post(refund_online))
         .route("/{id}/guest", put(update_guest))
         .route("/{id}/balance-due", put(grant_more_time))
         .route("/{id}/manual/{code}", get(manual_draft).post(send_manual))
@@ -89,6 +96,10 @@ impl From<BookingError> for ApiError {
             },
             BookingError::AlreadySent => Self::Conflict {
                 code: "already_sent",
+                message: error.to_string(),
+            },
+            BookingError::Provider(_) => Self::Conflict {
+                code: "payment_provider",
                 message: error.to_string(),
             },
             BookingError::TooManyAttempts => Self::TooManyRequests(error.to_string()),
@@ -143,10 +154,33 @@ pub struct InfoResponse {
     terms: Option<TermsResponse>,
     /// Cancellation policy of a stay arriving on the asked date (F010).
     cancellation_policy: Option<String>,
+    /// How a stay arriving on the asked date can be paid (F009, F027).
+    payment: Option<PaymentTermsResponse>,
 }
 
-fn info_response(info: BookingInfo, lang: Lang, arrival: Option<Date>) -> InfoResponse {
+#[derive(Debug, Serialize)]
+pub struct PaymentTermsResponse {
+    last_minute: bool,
+    /// Empty when the arrival is too close to be paid in time.
+    choices: Vec<PaymentChoice>,
+    transfer_due: Option<Date>,
+    /// The dates are held this long during a payment by card.
+    hold_minutes: u16,
+}
+
+fn info_response(
+    info: BookingInfo,
+    lang: Lang,
+    arrival: Option<Date>,
+    terms: Option<PaymentTerms>,
+) -> InfoResponse {
     InfoResponse {
+        payment: terms.map(|terms| PaymentTermsResponse {
+            last_minute: terms.last_minute,
+            choices: terms.choices,
+            transfer_due: terms.transfer_due,
+            hold_minutes: info.rules.payment_hold_minutes,
+        }),
         cancellation_policy: arrival.map(|arrival| cancellation_text(&info.rules, arrival, lang)),
         open: info.open,
         capacity: info.rules.capacity,
@@ -168,11 +202,11 @@ async fn info(
     query: Result<Query<LangQuery>, QueryRejection>,
 ) -> Result<Json<InfoResponse>, ApiError> {
     let Query(query) = query.map_err(|rejection| ApiError::BadRequest(rejection.body_text()))?;
-    Ok(Json(info_response(
-        state.bookings.info().await?,
-        query.lang,
-        query.arrival,
-    )))
+    let info = state.bookings.info().await?;
+    let terms = query
+        .arrival
+        .map(|arrival| state.bookings.payment_terms(&info.rules, arrival));
+    Ok(Json(info_response(info, query.lang, query.arrival, terms)))
 }
 
 #[derive(Debug, Deserialize)]
@@ -193,6 +227,9 @@ pub struct CreateRequest {
     message: String,
     #[serde(default)]
     terms_accepted: bool,
+    /// May be missing when a single choice is offered.
+    #[serde(default)]
+    payment: Option<PaymentChoice>,
     /// Hidden field of the form: filled only by robots.
     #[serde(default)]
     website: String,
@@ -202,6 +239,8 @@ pub struct CreateRequest {
 pub struct CreatedResponse {
     reference: String,
     token: String,
+    /// Page of the provider where the guest pays by card.
+    payment_url: Option<String>,
 }
 
 async fn create(
@@ -231,6 +270,7 @@ async fn create(
                 arrival_time: request.arrival_time,
                 message: request.message,
                 terms_accepted: request.terms_accepted,
+                payment: request.payment,
             },
             ip,
         )
@@ -240,6 +280,7 @@ async fn create(
         Json(CreatedResponse {
             reference: created.reference,
             token: created.token,
+            payment_url: created.payment_url,
         }),
     )
         .into_response())
@@ -319,6 +360,12 @@ pub struct TrackResponse {
     instructions: String,
     /// Cancellation policy of the booking, in its language (F010).
     cancellation_policy: String,
+    /// What the guest can pay by card now, in cents (F027); 0: nothing.
+    payable_online: u64,
+    /// Until when the dates are held during a payment by card.
+    hold_until: Option<String>,
+    /// Deadline of a last-minute transfer (F009).
+    transfer_due: Option<Date>,
 }
 
 async fn track(
@@ -346,7 +393,63 @@ async fn track(
         amounts: amounts(&booking, lang),
         instructions: booking.conditions.payment_instructions.get(lang).to_owned(),
         cancellation_policy: cancellation_text(rules, booking.arrival, lang),
+        payable_online: state.bookings.due_now(&booking),
+        hold_until: booking.hold_until.map(time_text),
+        transfer_due: booking.transfer_due,
     }))
+}
+
+#[derive(Debug, Serialize)]
+pub struct PayResponse {
+    url: String,
+}
+
+/// The page where the guest pays what is due next (F027).
+async fn pay(
+    State(state): State<AppState>,
+    Path(token): Path<String>,
+) -> Result<Json<PayResponse>, ApiError> {
+    Ok(Json(PayResponse {
+        url: state.bookings.pay_online(&token).await?,
+    }))
+}
+
+/// The guest gives up the payment of a booking: its dates are free.
+async fn give_up(
+    State(state): State<AppState>,
+    Path(token): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    state.bookings.give_up(&token).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// The guest is back from the payment page: the provider is asked what became of it.
+async fn check_payment(
+    State(state): State<AppState>,
+    Path(token): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    state.bookings.check_payment(&token).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Signed events of the payment provider (ADR-0024); anything but a success is sent again.
+async fn payment_webhook(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<StatusCode, ApiError> {
+    let signature = headers
+        .get("stripe-signature")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default();
+    match state.bookings.payment_webhook(signature, &body).await {
+        Ok(()) => Ok(StatusCode::NO_CONTENT),
+        Err(PaymentWebhookError::Refused(error)) => {
+            tracing::warn!("payment webhook refused: wrong or old signature");
+            Err(ApiError::BadRequest(error.to_string()))
+        }
+        Err(PaymentWebhookError::Booking(error)) => Err(error.into()),
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -391,12 +494,15 @@ pub struct ListItem {
     deposit_late: bool,
     /// Balance not received and its due date passed.
     balance_late: bool,
+    /// Last-minute transfer not received on its deadline (the owners were alerted, F009).
+    transfer_late: bool,
     created_at: String,
 }
 
 fn list_item(booking: &Booking, today: Date) -> ListItem {
     let conditions = &booking.conditions;
-    let active = booking.status != BookingStatus::Cancelled;
+    let active = booking.status.open().is_ok();
+    let transfer = booking.status == BookingStatus::AwaitingTransfer;
     ListItem {
         id: booking.id,
         reference: booking.reference.clone(),
@@ -411,7 +517,9 @@ fn list_item(booking: &Booking, today: Date) -> ListItem {
         deposit_late: active
             && booking.deposit_alert_sent_at.is_some()
             && booking.deposit_expected(),
+        transfer_late: transfer && booking.transfer_alert_sent_at.is_some(),
         balance_late: active
+            && !transfer
             && booking.paid_total < conditions.stay_total
             && booking.balance_due.is_none_or(|due| due < today),
         created_at: time_text(booking.created_at),
@@ -521,6 +629,10 @@ pub struct DetailResponse {
     cancelled_by: Option<&'static str>,
     refund_due: Option<u64>,
     refunded: u64,
+    /// What can still be refunded by card, in cents (F027).
+    refundable_online: u64,
+    hold_until: Option<String>,
+    transfer_due: Option<Date>,
     /// The cancellation policy copied on the booking, in French.
     cancellation_policy: String,
     payments: Vec<PaymentResponse>,
@@ -546,6 +658,7 @@ async fn detail(
         events,
         messages,
     } = state.bookings.detail(id).await?;
+    let refundable_online = state.bookings.refundable_online(&booking).await?;
     let conditions = &booking.conditions;
     Ok(Json(DetailResponse {
         id: booking.id,
@@ -579,6 +692,9 @@ async fn detail(
         cancelled_by: booking.cancelled_by.map(CancelledBy::as_str),
         refund_due: booking.refund_due,
         refunded: booking.refunded_total,
+        refundable_online,
+        hold_until: booking.hold_until.map(time_text),
+        transfer_due: booking.transfer_due,
         cancellation_policy: cancellation_text(&conditions.rules, booking.arrival, Lang::Fr),
         payments: payments
             .into_iter()
@@ -725,6 +841,29 @@ async fn cancellation_preview(
 #[derive(Debug, Serialize)]
 pub struct RefundedResponse {
     refunded: u64,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OnlineRefundRequest {
+    amount: u64,
+    #[serde(default)]
+    note: String,
+}
+
+/// Refunds the guest by card through the payment provider (F027).
+async fn refund_online(
+    user: AdminUser,
+    State(state): State<AppState>,
+    Path(id): Path<u64>,
+    body: Result<Json<OnlineRefundRequest>, JsonRejection>,
+) -> Result<StatusCode, ApiError> {
+    let Json(request) = body.map_err(|rejection| bad_json(&rejection))?;
+    state
+        .bookings
+        .refund_online(id, request.amount, &request.note, user.0.id)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn record_refund(

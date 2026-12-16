@@ -561,6 +561,10 @@ pub fn sample_values(lang: Lang, site_url: &str) -> MessageValues {
     let english = lang == Lang::En;
     let pick = |fr: &str, en: &str| if english { en } else { fr }.to_owned();
     let site = site_url.trim_end_matches('/');
+    let dates = pick(
+        "du 10 juillet 2027 au 14 juillet 2027",
+        "from 10 July 2027 to 14 July 2027",
+    );
     let texts = [
         ("voyageur.prenom", "Camille".to_owned()),
         ("voyageur.nom", "Exemple".to_owned()),
@@ -590,6 +594,18 @@ pub fn sample_values(lang: Lang, site_url: &str) -> MessageValues {
         ("montants.taxe_sejour", pick("12,00 €", "€12.00")),
         ("montants.reste_a_payer", pick("260,00 €", "€260.00")),
         ("montants.remboursement", pick("260,00 €", "€260.00")),
+        ("montants.paye", pick("260,00 €", "€260.00")),
+        (
+            "montants.virement_echeance",
+            pick("4 juillet 2027", "4 July 2027"),
+        ),
+        (
+            "sejour.paiement",
+            pick(
+                "260,00 € reçus, solde de 260,00 € à régler le 10 juin 2027",
+                "€260.00 received, balance of €260.00 due on 10 June 2027",
+            ),
+        ),
         (
             "regles.annulation",
             pick(
@@ -609,13 +625,7 @@ pub fn sample_values(lang: Lang, site_url: &str) -> MessageValues {
             ),
         ),
         ("avis.voyageur", "Camille".to_owned()),
-        (
-            "avis.sejour",
-            pick(
-                "du 10 juillet 2027 au 14 juillet 2027",
-                "from 10 July 2027 to 14 July 2027",
-            ),
-        ),
+        ("avis.sejour", dates.clone()),
         ("avis.note", pick("6,5/10", "6.5/10")),
         ("avis.texte", pick("Très bon séjour.", "A lovely stay.")),
         ("avis.message_prive", pick("(aucun)", "(none)")),
@@ -626,13 +636,7 @@ pub fn sample_values(lang: Lang, site_url: &str) -> MessageValues {
         ("avis.motif", pick("données personnelles", "personal data")),
         ("visiteur.nom", "Camille Exemple".to_owned()),
         ("visiteur.email", "camille@example.test".to_owned()),
-        (
-            "visiteur.dates",
-            pick(
-                "du 10 juillet 2027 au 14 juillet 2027",
-                "from 10 July 2027 to 14 July 2027",
-            ),
-        ),
+        ("visiteur.dates", dates),
         (
             "visiteur.message",
             pick(

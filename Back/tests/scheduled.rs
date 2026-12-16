@@ -39,6 +39,11 @@ async fn ready(app: &TestApp, cookie: &str) {
         .execute(&app.pool)
         .await
         .unwrap();
+    // Close arrivals are not last minute here (F009): they stay bookable without online payment.
+    sqlx::query("UPDATE booking_rules SET balance_days = 0")
+        .execute(&app.pool)
+        .await
+        .unwrap();
 }
 
 /// Books from `arrival` to `departure`; returns the booking id. The messages of the booking

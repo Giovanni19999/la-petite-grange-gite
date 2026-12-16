@@ -210,11 +210,10 @@ pub fn quote(request: &StayRequest, context: QuoteContext<'_>) -> Result<Quote, 
         .map(|option| option.price)
         .sum();
     let stay_total = nights_total - discount + context.cleaning_fee + options_total;
-    let balance_date = request.arrival - time::Duration::days(i64::from(rules.balance_days));
-    let (deposit, balance_due) = if balance_date <= context.today {
-        (stay_total, None)
-    } else {
-        (rules.deposit.of(stay_total), Some(balance_date))
+    let balance_due = rules.balance_date(request.arrival, context.today);
+    let deposit = match balance_due {
+        Some(_) => rules.deposit.of(stay_total),
+        None => stay_total,
     };
     Ok(Quote {
         nights,
@@ -272,6 +271,10 @@ mod tests {
             free_cancellation_days: 30,
             early_refund_percent: 100,
             late_refund_percent: 0,
+            offline_deposit: true,
+            payment_hold_minutes: 30,
+            last_minute_transfer: true,
+            transfer_days: 3,
         }
     }
 

@@ -19,6 +19,12 @@ pub const MAX_NOTE: usize = 500;
 /// Where a booking stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BookingStatus {
+    /// The guest is paying by card: dates held, nothing confirmed (F027).
+    PendingPayment,
+    /// Never paid by card: the dates are free again (F027).
+    Abandoned,
+    /// Last minute, the whole price is expected by bank transfer (F009).
+    AwaitingTransfer,
     /// Confirmed, deposit expected.
     Confirmed,
     DepositReceived,
@@ -28,7 +34,10 @@ pub enum BookingStatus {
 }
 
 impl BookingStatus {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 7] = [
+        Self::PendingPayment,
+        Self::Abandoned,
+        Self::AwaitingTransfer,
         Self::Confirmed,
         Self::DepositReceived,
         Self::Paid,
@@ -39,6 +48,9 @@ impl BookingStatus {
     #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::PendingPayment => "en_paiement",
+            Self::Abandoned => "paiement_abandonne",
+            Self::AwaitingTransfer => "attente_virement",
             Self::Confirmed => "confirmee",
             Self::DepositReceived => "acompte_recu",
             Self::Paid => "soldee",
@@ -57,6 +69,9 @@ impl BookingStatus {
     #[must_use]
     pub fn label(self) -> &'static str {
         match self {
+            Self::PendingPayment => "paiement en cours",
+            Self::Abandoned => "paiement abandonné",
+            Self::AwaitingTransfer => "en attente du virement",
             Self::Confirmed => "confirmée",
             Self::DepositReceived => "acompte reçu",
             Self::Paid => "soldée",
@@ -67,7 +82,30 @@ impl BookingStatus {
     /// Whether the nights of the booking are unavailable.
     #[must_use]
     pub fn blocks_dates(self) -> bool {
-        self != Self::Cancelled
+        !matches!(self, Self::Cancelled | Self::Abandoned)
+    }
+
+    /// Whether the guest and the owners may still act on the booking.
+    ///
+    /// # Errors
+    ///
+    /// Cancelled or abandoned booking, payment by card in progress.
+    pub fn open(self) -> Result<(), BookingRuleError> {
+        match self {
+            Self::Cancelled | Self::Abandoned => Err(BookingRuleError::Cancelled),
+            Self::PendingPayment => Err(BookingRuleError::PaymentInProgress),
+            _ => Ok(()),
+        }
+    }
+
+    /// Status after a payment: a transfer is awaited until the whole price is received.
+    #[must_use]
+    pub fn after_payment(self, paid: u64, deposit: u64, stay_total: u64) -> Self {
+        match Self::from_payments(paid, deposit, stay_total) {
+            Self::Paid => Self::Paid,
+            _ if self == Self::AwaitingTransfer => Self::AwaitingTransfer,
+            status => status,
+        }
     }
 
     /// Status of a booking that is not cancelled, from what was paid.
@@ -365,9 +403,21 @@ pub enum BookingRuleError {
     CancelReason,
     #[error("la réservation est annulée")]
     Cancelled,
+    #[error("un paiement par carte est en cours : réessayez dans quelques minutes")]
+    PaymentInProgress,
+    #[error("choisissez comment payer")]
+    PaymentNotChosen,
+    #[error("ce moyen de paiement n'est pas proposé pour ces dates")]
+    PaymentNotOffered,
+    #[error("l'arrivée est trop proche pour un virement : contactez-nous")]
+    TooLateToPay,
+    #[error("il n'y a rien à payer en ligne pour cette réservation")]
+    NothingToPay,
+    #[error("remboursement par carte : au plus {} (payé en ligne et pas encore remboursé)", money_text(*.0, Lang::Fr))]
+    RefundTooHigh(u64),
     #[error("l'heure d'arrivée ne peut plus être changée en ligne le jour de l'arrivée")]
     TooLateToChange,
-    #[error("nouvelle échéance du solde : entre aujourd'hui et le jour de l'arrivée")]
+    #[error("nouvelle échéance : entre aujourd'hui et le jour de l'arrivée")]
     BalanceDue,
 }
 
@@ -467,6 +517,10 @@ mod tests {
             free_cancellation_days: 30,
             early_refund_percent: 100,
             late_refund_percent: 0,
+            offline_deposit: true,
+            payment_hold_minutes: 30,
+            last_minute_transfer: true,
+            transfer_days: 3,
         }
     }
 
@@ -498,6 +552,15 @@ mod tests {
             BookingStatus::Paid
         );
         assert!(!BookingStatus::Cancelled.blocks_dates());
+        // F009: a partial transfer still leaves the booking waiting for the rest.
+        assert_eq!(
+            BookingStatus::AwaitingTransfer.after_payment(26_000, 52_000, 52_000),
+            BookingStatus::AwaitingTransfer
+        );
+        assert_eq!(
+            BookingStatus::AwaitingTransfer.after_payment(52_000, 52_000, 52_000),
+            BookingStatus::Paid
+        );
         assert!(BookingStatus::Confirmed.blocks_dates());
         for status in BookingStatus::ALL {
             assert_eq!(BookingStatus::parse(status.as_str()), Some(status));

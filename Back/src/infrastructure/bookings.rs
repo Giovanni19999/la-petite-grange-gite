@@ -17,9 +17,10 @@ use crate::application::messaging::QueuedMessage;
 use crate::domain::booking::{BookingStatus, CancelledBy, Guest, PaymentMode, reference};
 use crate::domain::calendar::DateRange;
 use crate::domain::page::{Lang, Localized};
+use crate::domain::payment::TransferStep;
 use crate::infrastructure::messaging::{Origin, booking_messages, insert_message};
 
-fn to_db(value: OffsetDateTime) -> PrimitiveDateTime {
+pub(crate) fn to_db(value: OffsetDateTime) -> PrimitiveDateTime {
     let utc = value.to_offset(UtcOffset::UTC);
     PrimitiveDateTime::new(utc.date(), utc.time())
 }
@@ -39,10 +40,27 @@ fn parse_lang(code: &str) -> anyhow::Result<Lang> {
     }
 }
 
+/// Reads whole bookings ([`BookingRow`]); the argument is the rest of the query.
+macro_rules! booking_query {
+    ($rest:literal) => {
+        concat!(
+            "SELECT id, reference, token, status, payment_mode, lang, arrival, departure, \
+             adults, children, first_name, last_name, email, phone, street, postcode, town, \
+             country, arrival_time, message, conditions, paid_total, created_at, \
+             cancelled_at, cancel_reason, deposit_alert_sent_at, balance_due, \
+             balance_reminded_on, balance_late_alert_sent_at, cancelled_by, refund_due, \
+             refunded_total, hold_until, transfer_due, transfer_reminded_at, \
+             transfer_alert_sent_at FROM bookings ",
+            $rest
+        )
+    };
+}
+pub(crate) use booking_query;
+
 /// Bookings and what belongs to them in `MariaDB`.
 #[derive(Debug, Clone)]
 pub struct MariaDbBookings {
-    pool: MySqlPool,
+    pub(crate) pool: MySqlPool,
 }
 
 impl MariaDbBookings {
@@ -53,7 +71,7 @@ impl MariaDbBookings {
 }
 
 #[derive(FromRow)]
-struct BookingRow {
+pub(crate) struct BookingRow {
     id: u64,
     reference: String,
     token: String,
@@ -86,6 +104,10 @@ struct BookingRow {
     cancelled_by: Option<String>,
     refund_due: Option<u64>,
     refunded_total: u64,
+    hold_until: Option<PrimitiveDateTime>,
+    transfer_due: Option<Date>,
+    transfer_reminded_at: Option<PrimitiveDateTime>,
+    transfer_alert_sent_at: Option<PrimitiveDateTime>,
 }
 
 impl TryFrom<BookingRow> for Booking {
@@ -131,6 +153,12 @@ impl TryFrom<BookingRow> for Booking {
             cancelled_by: row.cancelled_by.as_deref().and_then(CancelledBy::parse),
             refund_due: row.refund_due,
             refunded_total: row.refunded_total,
+            hold_until: row.hold_until.map(PrimitiveDateTime::assume_utc),
+            transfer_due: row.transfer_due,
+            transfer_reminded_at: row.transfer_reminded_at.map(PrimitiveDateTime::assume_utc),
+            transfer_alert_sent_at: row
+                .transfer_alert_sent_at
+                .map(PrimitiveDateTime::assume_utc),
         })
     }
 }
@@ -157,7 +185,7 @@ struct EventRow {
     at: PrimitiveDateTime,
 }
 
-async fn insert_event<'e>(
+pub(crate) async fn insert_event<'e>(
     executor: impl sqlx::MySqlExecutor<'e>,
     booking: u64,
     event: &NewEvent,
@@ -191,9 +219,9 @@ async fn insert_booking<'e>(
          token, status, payment_mode, lang, arrival, departure, adults, children, \
          first_name, last_name, email, phone, street, postcode, town, country, \
          arrival_time, message, conditions, stay_total, deposit, balance_due, \
-         paid_total, created_at) \
+         paid_total, created_at, hold_until, transfer_due) \
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, \
-         ?, ?, ?, 0, ?)",
+         ?, ?, ?, 0, ?, ?, ?)",
     )
     .bind(booking.cottage.0)
     .bind(reference)
@@ -222,10 +250,44 @@ async fn insert_booking<'e>(
     .bind(conditions.deposit)
     .bind(conditions.balance_due)
     .bind(to_db(booking.created_at))
+    .bind(booking.hold_until.map(to_db))
+    .bind(booking.transfer_due)
     .execute(executor)
     .await
     .context("cannot store the booking")?;
     Ok(result.last_insert_id())
+}
+
+/// Whether a night is taken by a booking, a blocked period or a stay of a platform; the
+/// cottage must be locked by the transaction.
+pub(crate) async fn dates_taken(
+    tx: &mut sqlx::MySqlConnection,
+    cottage: CottageId,
+    arrival: Date,
+    departure: Date,
+) -> anyhow::Result<bool> {
+    let taken: i64 = sqlx::query_scalar(
+        "SELECT (SELECT COUNT(*) FROM bookings WHERE cottage_id = ? \
+         AND status NOT IN ('annulee', 'paiement_abandonne') \
+         AND arrival < ? AND departure > ?) \
+         + (SELECT COUNT(*) FROM blocked_periods WHERE cottage_id = ? \
+         AND start_date < ? AND (end_date IS NULL OR end_date > ?)) \
+         + (SELECT COUNT(*) FROM imported_stays WHERE cottage_id = ? \
+         AND start_date < ? AND end_date > ?)",
+    )
+    .bind(cottage.0)
+    .bind(departure)
+    .bind(arrival)
+    .bind(cottage.0)
+    .bind(departure)
+    .bind(arrival)
+    .bind(cottage.0)
+    .bind(departure)
+    .bind(arrival)
+    .fetch_one(tx)
+    .await
+    .context("cannot check the availability")?;
+    Ok(taken > 0)
 }
 
 /// The booking just stored.
@@ -257,6 +319,10 @@ fn created_booking(booking: &NewBooking, id: u64, reference: String) -> Booking 
         cancelled_by: None,
         refund_due: None,
         refunded_total: 0,
+        hold_until: booking.hold_until,
+        transfer_due: booking.transfer_due,
+        transfer_reminded_at: None,
+        transfer_alert_sent_at: None,
     }
 }
 
@@ -279,28 +345,7 @@ impl BookingRepository for MariaDbBookings {
                 .execute(&mut *tx)
                 .await
                 .context("cannot lock the cottage")?;
-            let taken: i64 = sqlx::query_scalar(
-                "SELECT (SELECT COUNT(*) FROM bookings WHERE cottage_id = ? \
-                 AND status IN ('en_paiement', 'confirmee', 'acompte_recu', 'soldee') \
-                 AND arrival < ? AND departure > ?) \
-                 + (SELECT COUNT(*) FROM blocked_periods WHERE cottage_id = ? \
-                 AND start_date < ? AND (end_date IS NULL OR end_date > ?)) \
-                 + (SELECT COUNT(*) FROM imported_stays WHERE cottage_id = ? \
-                 AND start_date < ? AND end_date > ?)",
-            )
-            .bind(booking.cottage.0)
-            .bind(stay.departure)
-            .bind(stay.arrival)
-            .bind(booking.cottage.0)
-            .bind(stay.departure)
-            .bind(stay.arrival)
-            .bind(booking.cottage.0)
-            .bind(stay.departure)
-            .bind(stay.arrival)
-            .fetch_one(&mut *tx)
-            .await
-            .context("cannot check the availability")?;
-            if taken > 0 {
+            if dates_taken(&mut tx, booking.cottage, stay.arrival, stay.departure).await? {
                 return Ok(CreateOutcome::Unavailable);
             }
             let year = stay.arrival.year();
@@ -337,40 +382,25 @@ impl BookingRepository for MariaDbBookings {
 
     fn find(&self, id: u64) -> BoxFuture<'_, anyhow::Result<Option<Booking>>> {
         Box::pin(async move {
-            sqlx::query_as::<_, BookingRow>(
-                "SELECT id, reference, token, status, payment_mode, lang, arrival, departure, \
-                 adults, children, first_name, last_name, email, phone, street, postcode, town, \
-                 country, arrival_time, message, conditions, paid_total, created_at, \
-                 cancelled_at, cancel_reason, deposit_alert_sent_at, balance_due, \
-                 balance_reminded_on, balance_late_alert_sent_at, cancelled_by, refund_due, \
-                 refunded_total FROM bookings WHERE id = ?",
-            )
-            .bind(id)
-            .fetch_optional(&self.pool)
-            .await
-            .context("cannot read the booking")?
-            .map(Booking::try_from)
-            .transpose()
+            sqlx::query_as::<_, BookingRow>(booking_query!("WHERE id = ?"))
+                .bind(id)
+                .fetch_optional(&self.pool)
+                .await
+                .context("cannot read the booking")?
+                .map(Booking::try_from)
+                .transpose()
         })
     }
 
     fn by_token<'a>(&'a self, token: &'a str) -> BoxFuture<'a, anyhow::Result<Option<Booking>>> {
         Box::pin(async move {
-            sqlx::query_as::<_, BookingRow>(
-                "SELECT id, reference, token, status, payment_mode, lang, arrival, departure, \
-                 adults, children, first_name, last_name, email, phone, street, postcode, town, \
-                 country, arrival_time, message, conditions, paid_total, created_at, \
-                 cancelled_at, cancel_reason, deposit_alert_sent_at, balance_due, \
-                 balance_reminded_on, balance_late_alert_sent_at, cancelled_by, refund_due, \
-                 refunded_total FROM bookings \
-                 WHERE token = ?",
-            )
-            .bind(token)
-            .fetch_optional(&self.pool)
-            .await
-            .context("cannot read the booking")?
-            .map(Booking::try_from)
-            .transpose()
+            sqlx::query_as::<_, BookingRow>(booking_query!("WHERE token = ?"))
+                .bind(token)
+                .fetch_optional(&self.pool)
+                .await
+                .context("cannot read the booking")?
+                .map(Booking::try_from)
+                .transpose()
         })
     }
 
@@ -383,16 +413,10 @@ impl BookingRepository for MariaDbBookings {
         Box::pin(async move {
             let status = filter.status.map(BookingStatus::as_str);
             let rows: Vec<BookingRow> = sqlx::query_as(
-                "SELECT id, reference, token, status, payment_mode, lang, arrival, departure, \
-                 adults, children, first_name, last_name, email, phone, street, postcode, town, \
-                 country, arrival_time, message, conditions, paid_total, created_at, \
-                 cancelled_at, cancel_reason, deposit_alert_sent_at, balance_due, \
-                 balance_reminded_on, balance_late_alert_sent_at, cancelled_by, refund_due, \
-                 refunded_total FROM bookings \
-                 WHERE cottage_id = ? AND (? IS NULL OR status = ?) \
+                booking_query!("WHERE cottage_id = ? AND IF(? IS NULL, status <> 'paiement_abandonne', status = ?) \
                  AND (? IS NULL OR departure > ?) AND (? IS NULL OR arrival < ?) \
                  ORDER BY departure < ? ASC, \
-                 CASE WHEN departure >= ? THEN arrival END ASC, arrival DESC, id DESC",
+                 CASE WHEN departure >= ? THEN arrival END ASC, arrival DESC, id DESC"),
             )
             .bind(cottage.0)
             .bind(status)
@@ -470,6 +494,7 @@ impl BookingRepository for MariaDbBookings {
         paid_before: u64,
         status: BookingStatus,
         event: &'a NewEvent,
+        messages: &'a [crate::domain::messaging::OutgoingMessage],
     ) -> BoxFuture<'a, anyhow::Result<bool>> {
         Box::pin(async move {
             let mut tx = self
@@ -479,7 +504,8 @@ impl BookingRepository for MariaDbBookings {
                 .context("cannot start a transaction")?;
             let updated = sqlx::query(
                 "UPDATE bookings SET paid_total = paid_total + ?, status = ? \
-                 WHERE id = ? AND paid_total = ? AND status <> 'annulee'",
+                 WHERE id = ? AND paid_total = ? \
+                 AND status NOT IN ('en_paiement', 'paiement_abandonne', 'annulee')",
             )
             .bind(payment.amount)
             .bind(status.as_str())
@@ -507,6 +533,9 @@ impl BookingRepository for MariaDbBookings {
             .await
             .context("cannot record the payment")?;
             insert_event(&mut *tx, id, event).await?;
+            for message in messages {
+                insert_message(&mut *tx, message, event.at, Origin::Booking(id)).await?;
+            }
             tx.commit().await.context("cannot commit the payment")?;
             Ok(true)
         })
@@ -527,7 +556,8 @@ impl BookingRepository for MariaDbBookings {
                 .context("cannot start a transaction")?;
             let updated = sqlx::query(
                 "UPDATE bookings SET status = 'annulee', cancelled_at = ?, cancel_reason = ?, \
-                 cancelled_by = ?, refund_due = ? WHERE id = ? AND status <> 'annulee'",
+                 cancelled_by = ?, refund_due = ? WHERE id = ? \
+                 AND status NOT IN ('en_paiement', 'paiement_abandonne', 'annulee')",
             )
             .bind(to_db(event.at))
             .bind(&cancellation.reason)
@@ -644,16 +674,10 @@ impl BookingRepository for MariaDbBookings {
         cottage: CottageId,
     ) -> BoxFuture<'_, anyhow::Result<Vec<Booking>>> {
         Box::pin(async move {
-            let rows: Vec<BookingRow> = sqlx::query_as(
-                "SELECT id, reference, token, status, payment_mode, lang, arrival, departure, \
-                 adults, children, first_name, last_name, email, phone, street, postcode, town, \
-                 country, arrival_time, message, conditions, paid_total, created_at, \
-                 cancelled_at, cancel_reason, deposit_alert_sent_at, balance_due, \
-                 balance_reminded_on, balance_late_alert_sent_at, cancelled_by, refund_due, \
-                 refunded_total FROM bookings \
-                 WHERE cottage_id = ? AND status = 'confirmee' AND paid_total < deposit \
-                 AND deposit_alert_sent_at IS NULL ORDER BY created_at",
-            )
+            let rows: Vec<BookingRow> = sqlx::query_as(booking_query!(
+                "WHERE cottage_id = ? AND status = 'confirmee' AND paid_total < deposit \
+                 AND deposit_alert_sent_at IS NULL ORDER BY created_at"
+            ))
             .bind(cottage.0)
             .fetch_all(&self.pool)
             .await
@@ -670,14 +694,8 @@ impl BookingRepository for MariaDbBookings {
     ) -> BoxFuture<'_, anyhow::Result<Vec<Booking>>> {
         Box::pin(async move {
             let rows: Vec<BookingRow> = sqlx::query_as(
-                "SELECT id, reference, token, status, payment_mode, lang, arrival, departure, \
-                 adults, children, first_name, last_name, email, phone, street, postcode, town, \
-                 country, arrival_time, message, conditions, paid_total, created_at, \
-                 cancelled_at, cancel_reason, deposit_alert_sent_at, balance_due, \
-                 balance_reminded_on, balance_late_alert_sent_at, cancelled_by, refund_due, \
-                 refunded_total FROM bookings \
-                 WHERE cottage_id = ? AND status IN ('confirmee', 'acompte_recu', 'soldee') \
-                 AND departure >= ? AND arrival <= ? ORDER BY arrival",
+                booking_query!("WHERE cottage_id = ? AND status IN ('attente_virement', 'confirmee', 'acompte_recu', 'soldee') \
+                 AND departure >= ? AND arrival <= ? ORDER BY arrival"),
             )
             .bind(cottage.0)
             .bind(from)
@@ -734,16 +752,10 @@ impl BookingRepository for MariaDbBookings {
         cottage: CottageId,
     ) -> BoxFuture<'_, anyhow::Result<Vec<Booking>>> {
         Box::pin(async move {
-            let rows: Vec<BookingRow> = sqlx::query_as(
-                "SELECT id, reference, token, status, payment_mode, lang, arrival, departure, \
-                 adults, children, first_name, last_name, email, phone, street, postcode, town, \
-                 country, arrival_time, message, conditions, paid_total, created_at, \
-                 cancelled_at, cancel_reason, deposit_alert_sent_at, balance_due, \
-                 balance_reminded_on, balance_late_alert_sent_at, cancelled_by, refund_due, \
-                 refunded_total FROM bookings \
-                 WHERE cottage_id = ? AND status IN ('confirmee', 'acompte_recu') \
-                 AND balance_due IS NOT NULL AND paid_total < stay_total ORDER BY arrival",
-            )
+            let rows: Vec<BookingRow> = sqlx::query_as(booking_query!(
+                "WHERE cottage_id = ? AND status IN ('confirmee', 'acompte_recu') \
+                 AND balance_due IS NOT NULL AND paid_total < stay_total ORDER BY arrival"
+            ))
             .bind(cottage.0)
             .fetch_all(&self.pool)
             .await
@@ -838,7 +850,8 @@ impl BookingRepository for MariaDbBookings {
                 .context("cannot start a transaction")?;
             let updated = sqlx::query(
                 "UPDATE bookings SET balance_due = ?, balance_reminded_on = NULL, \
-                 balance_late_alert_sent_at = NULL WHERE id = ? AND status <> 'annulee'",
+                 balance_late_alert_sent_at = NULL WHERE id = ? \
+                 AND status NOT IN ('en_paiement', 'paiement_abandonne', 'annulee')",
             )
             .bind(due)
             .bind(id)
@@ -852,6 +865,93 @@ impl BookingRepository for MariaDbBookings {
             tx.commit()
                 .await
                 .context("cannot commit the balance due date")?;
+            Ok(true)
+        })
+    }
+
+    fn awaiting_transfer(&self, cottage: CottageId) -> BoxFuture<'_, anyhow::Result<Vec<Booking>>> {
+        Box::pin(async move {
+            let rows: Vec<BookingRow> = sqlx::query_as(booking_query!(
+                "WHERE cottage_id = ? AND status = 'attente_virement' ORDER BY transfer_due"
+            ))
+            .bind(cottage.0)
+            .fetch_all(&self.pool)
+            .await
+            .context("cannot read the bookings waiting for a transfer")?;
+            bookings(rows)
+        })
+    }
+
+    fn mark_transfer<'a>(
+        &'a self,
+        id: u64,
+        step: TransferStep,
+        event: &'a NewEvent,
+        messages: &'a [crate::domain::messaging::OutgoingMessage],
+    ) -> BoxFuture<'a, anyhow::Result<bool>> {
+        Box::pin(async move {
+            let mut tx = self
+                .pool
+                .begin()
+                .await
+                .context("cannot start a transaction")?;
+            let updated = sqlx::query(match step {
+                TransferStep::Remind => {
+                    "UPDATE bookings SET transfer_reminded_at = ? WHERE id = ? \
+                     AND transfer_reminded_at IS NULL AND status = 'attente_virement'"
+                }
+                TransferStep::Alert => {
+                    "UPDATE bookings SET transfer_alert_sent_at = ? WHERE id = ? \
+                     AND transfer_alert_sent_at IS NULL AND status = 'attente_virement'"
+                }
+            })
+            .bind(to_db(event.at))
+            .bind(id)
+            .execute(&mut *tx)
+            .await
+            .context("cannot record the step of the transfer")?;
+            if updated.rows_affected() != 1 {
+                return Ok(false);
+            }
+            insert_event(&mut *tx, id, event).await?;
+            for message in messages {
+                insert_message(&mut *tx, message, event.at, Origin::Booking(id)).await?;
+            }
+            tx.commit()
+                .await
+                .context("cannot commit the step of the transfer")?;
+            Ok(true)
+        })
+    }
+
+    fn set_transfer_due<'a>(
+        &'a self,
+        id: u64,
+        due: Date,
+        event: &'a NewEvent,
+    ) -> BoxFuture<'a, anyhow::Result<bool>> {
+        Box::pin(async move {
+            let mut tx = self
+                .pool
+                .begin()
+                .await
+                .context("cannot start a transaction")?;
+            let updated = sqlx::query(
+                "UPDATE bookings SET transfer_due = ?, transfer_reminded_at = NULL, \
+                 transfer_alert_sent_at = NULL WHERE id = ? AND status = 'attente_virement'",
+            )
+            .bind(due)
+            .bind(id)
+            .execute(&mut *tx)
+            .await
+            .context("cannot change the deadline of the transfer")?;
+            if updated.rows_affected() != 1 {
+                return Ok(false);
+            }
+            insert_event(&mut *tx, id, event).await?;
+            tx.commit()
+                .await
+                .context("cannot commit the deadline of the transfer")?;
             Ok(true)
         })
     }
@@ -908,7 +1008,7 @@ impl StayCalendar for MariaDbBookings {
         Box::pin(async move {
             let rows: Vec<StayRow> = sqlx::query_as(
                 "SELECT reference, arrival, departure FROM bookings WHERE cottage_id = ? \
-                 AND status IN ('en_paiement', 'confirmee', 'acompte_recu', 'soldee') \
+                 AND status NOT IN ('annulee', 'paiement_abandonne') \
                  AND departure > ? AND (? IS NULL OR arrival < ?) \
                  UNION ALL SELECT CONCAT('séjour ', c.name) AS reference, \
                  s.start_date AS arrival, s.end_date AS departure \

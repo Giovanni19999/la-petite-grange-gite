@@ -1,4 +1,4 @@
-//! Direct booking use cases (F007, ADR-0020): booking from the site without online payment,
+//! Direct booking use cases (F007, F009, F027): booking from the site, paid by card or offline,
 //! the guest's tracking page, the owners' screen (payments, cancellation, details), the
 //! payment instructions and the alert when the deposit is late.
 //!
@@ -19,6 +19,8 @@ use crate::application::health::BoxFuture;
 use crate::application::house_rules::HouseRulesService;
 use crate::application::ical::IcalService;
 use crate::application::messaging::{DocumentStore, MessagingService, QueuedMessage};
+use crate::application::online_payments::Composer;
+use crate::application::payment_gateway::{GatewayError, OnlinePaymentRepository, PaymentGateway};
 use crate::application::quote::{QuoteError, QuoteResult, QuoteService};
 use crate::application::templates::{Layout, StoredTemplate, TemplatesService, content, pick};
 use crate::domain::auth::UserId;
@@ -29,8 +31,12 @@ use crate::domain::booking::{
 };
 use crate::domain::calendar::paris_date;
 use crate::domain::house_rules::{HouseRules, clock_time};
-use crate::domain::messaging::{Attachment, Channel, Content, MessagingSettings, OutgoingMessage};
+use crate::domain::messaging::{Channel, Content, MessagingSettings, OutgoingMessage};
 use crate::domain::page::{Lang, Localized, sanitize_rich_text};
+use crate::domain::payment::{
+    PaymentChoice, PaymentStanding, PaymentTerms, TransferStep, checkout_end, payment_terms,
+    payment_text,
+};
 use crate::domain::quote::StayRequest;
 use crate::domain::templates::{MessageValues, Recipient, TemplateKind, html_to_text};
 
@@ -75,13 +81,19 @@ pub struct Booking {
     pub refund_due: Option<u64>,
     /// Refunds recorded by the owners (F010).
     pub refunded_total: u64,
+    /// Until when the dates are held for a payment by card (F027).
+    pub hold_until: Option<OffsetDateTime>,
+    /// Deadline of a last-minute transfer, and when the guest and the owners were told (F009).
+    pub transfer_due: Option<Date>,
+    pub transfer_reminded_at: Option<OffsetDateTime>,
+    pub transfer_alert_sent_at: Option<OffsetDateTime>,
 }
 
 impl Booking {
     /// The deposit is still expected after its due date… or just expected.
     #[must_use]
     pub fn deposit_expected(&self) -> bool {
-        self.status != BookingStatus::Cancelled && self.paid_total < self.conditions.deposit
+        self.status.open().is_ok() && self.paid_total < self.conditions.deposit
     }
 }
 
@@ -101,6 +113,8 @@ pub struct NewBooking {
     pub created_at: OffsetDateTime,
     /// First line of the history.
     pub event: String,
+    pub hold_until: Option<OffsetDateTime>,
+    pub transfer_due: Option<Date>,
 }
 
 /// A line of the history of a booking.
@@ -205,7 +219,8 @@ pub trait BookingRepository: Send + Sync {
     /// Latest first.
     fn events(&self, id: u64) -> BoxFuture<'_, anyhow::Result<Vec<BookingEvent>>>;
     fn messages(&self, id: u64) -> BoxFuture<'_, anyhow::Result<Vec<QueuedMessage>>>;
-    /// Records the payment if the paid total is still `paid_before`; false otherwise.
+    /// Records the payment if the paid total is still `paid_before`, and queues `messages`;
+    /// false otherwise.
     fn add_payment<'a>(
         &'a self,
         id: u64,
@@ -213,6 +228,7 @@ pub trait BookingRepository: Send + Sync {
         paid_before: u64,
         status: BookingStatus,
         event: &'a NewEvent,
+        messages: &'a [OutgoingMessage],
     ) -> BoxFuture<'a, anyhow::Result<bool>>;
     /// Cancels the booking with the refund due and queues `messages`; false if it is already
     /// cancelled.
@@ -290,6 +306,24 @@ pub trait BookingRepository: Send + Sync {
         due: Date,
         event: &'a NewEvent,
     ) -> BoxFuture<'a, anyhow::Result<bool>>;
+    /// Bookings waiting for a last-minute transfer (F009).
+    fn awaiting_transfer(&self, cottage: CottageId) -> BoxFuture<'_, anyhow::Result<Vec<Booking>>>;
+    /// Marks a step of a transfer done and queues its messages; false if it already was.
+    fn mark_transfer<'a>(
+        &'a self,
+        id: u64,
+        step: TransferStep,
+        event: &'a NewEvent,
+        messages: &'a [OutgoingMessage],
+    ) -> BoxFuture<'a, anyhow::Result<bool>>;
+    /// Sets a new deadline for a transfer and forgets its reminder and alert; false if the
+    /// booking does not wait for one any more.
+    fn set_transfer_due<'a>(
+        &'a self,
+        id: u64,
+        due: Date,
+        event: &'a NewEvent,
+    ) -> BoxFuture<'a, anyhow::Result<bool>>;
     /// Marks the alert sent and queues its messages; false if it was already sent.
     fn mark_deposit_alert<'a>(
         &'a self,
@@ -355,30 +389,6 @@ pub trait BookingAttempts: Send + Sync {
     ) -> BoxFuture<'a, anyhow::Result<u32>>;
 }
 
-/// Port: the online payment provider (ADR-0006). Only `none` exists while the owners have
-/// not chosen one (ADR-0020); the checkout, confirmation, refund and webhook operations
-/// arrive with the first provider adapter.
-pub trait PaymentGateway: Send + Sync {
-    /// Configured name (`PAYMENT_PROVIDER`).
-    fn name(&self) -> &'static str;
-    /// Whether guests pay online.
-    fn online(&self) -> bool;
-}
-
-/// No online payment: bookings are confirmed at once and paid offline (ADR-0020).
-#[derive(Debug, Clone, Copy, Default)]
-pub struct NoPayment;
-
-impl PaymentGateway for NoPayment {
-    fn name(&self) -> &'static str {
-        "none"
-    }
-
-    fn online(&self) -> bool {
-        false
-    }
-}
-
 /// Technical settings of the bookings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BookingSettings {
@@ -398,6 +408,7 @@ pub struct BookingPorts {
     pub attempts: Arc<dyn BookingAttempts>,
     pub documents: Arc<dyn DocumentStore>,
     pub payments: Arc<dyn PaymentGateway>,
+    pub online: Arc<dyn OnlinePaymentRepository>,
     pub cottages: Arc<dyn CottageRepository>,
     pub clock: Arc<dyn Clock>,
 }
@@ -434,6 +445,8 @@ pub struct BookingRequest {
     pub arrival_time: u16,
     pub message: String,
     pub terms_accepted: bool,
+    /// May be missing when a single choice is offered.
+    pub payment: Option<PaymentChoice>,
 }
 
 /// Answer to a booking.
@@ -442,6 +455,8 @@ pub struct BookingCreated {
     pub reference: String,
     /// Tracking token of the guest's link.
     pub token: String,
+    /// Page where the guest pays by card.
+    pub payment_url: Option<String>,
 }
 
 /// What the booking page shows besides the quote.
@@ -492,6 +507,9 @@ pub enum BookingError {
     /// The manual message was already sent for this booking (F016).
     #[error("ce message a déjà été envoyé pour cette réservation")]
     AlreadySent,
+    /// The payment provider does not answer or refuses.
+    #[error(transparent)]
+    Provider(#[from] GatewayError),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
 }
@@ -602,12 +620,20 @@ impl BookingService {
         })
     }
 
-    /// Books a stay from the site: confirmed at once, paid offline (ADR-0020).
+    /// The choices of a stay arriving on `arrival` and booked today (F009, F027).
+    #[must_use]
+    pub fn payment_terms(&self, rules: &HouseRules, arrival: Date) -> PaymentTerms {
+        payment_terms(rules, arrival, self.today(), self.pays_online())
+    }
+
+    /// Books a stay from the site. Paid by card, it is confirmed once the provider says so
+    /// (F027); otherwise at once, paid offline (ADR-0020), or by a transfer within a few days
+    /// when it is last minute (F009).
     ///
     /// # Errors
     ///
-    /// Too many attempts, booking closed, invalid details or stay, dates taken meanwhile,
-    /// infrastructure.
+    /// Too many attempts, booking closed, invalid details, stay or payment choice, dates
+    /// taken meanwhile, payment provider unavailable, infrastructure.
     pub async fn create(
         &self,
         request: BookingRequest,
@@ -627,18 +653,15 @@ impl BookingService {
         let Some(terms) = self.terms(&rules).await? else {
             return Err(BookingError::Closed);
         };
-        if self.ports.payments.online() {
-            // ADR-0005 applies to an online provider; no adapter exists yet (ADR-0020).
-            return Err(BookingError::Internal(anyhow::anyhow!(
-                "online payment is not implemented"
-            )));
-        }
 
         // F014: the platforms' latest stays, read again; a platform that cannot be read does
         // not stop the booking (the owners are told).
         let unchecked = self.services.ical.refresh_before_booking().await;
         let (guest, quoted, message) = self.checked(&request, &rules).await?;
+        let payment_terms = self.payment_terms(&rules, request.stay.arrival);
+        let choice = chosen(request.payment, &payment_terms)?;
         let payment = self.ports.payment_info.load(cottage.id).await?;
+        let hold_minutes = rules.payment_hold_minutes;
         let conditions = conditions_of(
             &quoted,
             rules,
@@ -649,7 +672,7 @@ impl BookingService {
                 accepted_at: now,
             },
         );
-        let booking = NewBooking {
+        let mut booking = NewBooking {
             cottage: cottage.id,
             token: new_token(),
             status: BookingStatus::Confirmed,
@@ -663,57 +686,82 @@ impl BookingService {
             created_at: now,
             event: "Réservation faite en ligne par le voyageur, confirmée (paiement hors ligne)"
                 .to_owned(),
+            hold_until: None,
+            transfer_due: None,
         };
-        let settings = self.services.messaging.settings().await?;
-        let templates = self.services.templates.list().await?;
-        let layout = Layout {
-            cottage: cottage.name.clone(),
-            site_url: self.settings.site_url.clone(),
-        };
-        let attachment = payment.document.as_ref().map(|document| Attachment {
-            name: document.name.clone(),
-            content_type: document.content_type.clone(),
-            file: document.file.clone(),
-        });
-        let compose = |booking: &Booking| {
-            let mut messages = self.compose(
-                booking,
-                TemplateKind::BookingConfirmed,
-                &templates,
-                &settings,
-                &layout,
-            )?;
-            if let Some(attachment) = &attachment {
-                for message in &mut messages {
-                    if let Content::Email { attachments, .. } = &mut message.content {
-                        attachments.push(attachment.clone());
-                    }
-                }
+        match choice {
+            PaymentChoice::Offline => {}
+            PaymentChoice::Card => {
+                booking.status = BookingStatus::PendingPayment;
+                booking.payment_mode = PaymentMode::Online;
+                booking.hold_until = Some(checkout_end(now, hold_minutes));
+                "Réservation commencée par le voyageur, paiement par carte en cours"
+                    .clone_into(&mut booking.event);
             }
-            messages.extend(self.compose(
-                booking,
-                TemplateKind::NewBooking,
-                &templates,
-                &settings,
-                &layout,
-            )?);
-            Ok(messages)
-        };
-        match self.ports.bookings.create(&booking, &compose).await? {
-            CreateOutcome::Created(created) => {
-                tracing::info!(booking = created.id, "direct booking created");
-                self.tell_unchecked(&created, &unchecked, &settings).await;
-                Ok(BookingCreated {
-                    reference: created.reference,
-                    token: created.token,
-                })
+            PaymentChoice::Transfer => {
+                booking.status = BookingStatus::AwaitingTransfer;
+                booking.transfer_due = payment_terms.transfer_due;
+                "Réservation de dernière minute faite en ligne par le voyageur, virement attendu"
+                    .clone_into(&mut booking.event);
             }
-            CreateOutcome::Unavailable => Err(BookingError::Unavailable),
         }
+        let composer = self.composer().await?;
+        let compose = |booking: &Booking| self.created_messages(booking, &composer);
+        let created = match self.ports.bookings.create(&booking, &compose).await? {
+            CreateOutcome::Created(created) => created,
+            CreateOutcome::Unavailable => return Err(BookingError::Unavailable),
+        };
+        tracing::info!(booking = created.id, "direct booking created");
+        let payment_url = if let Some(until) = created.hold_until {
+            Some(self.first_checkout(&created, until, now).await?)
+        } else {
+            self.tell_unchecked(&created, &unchecked, &composer.settings)
+                .await;
+            None
+        };
+        Ok(BookingCreated {
+            reference: created.reference,
+            token: created.token,
+            payment_url,
+        })
+    }
+
+    /// Opens the payment page of a booking just made; if it cannot be, the dates are free
+    /// again at once.
+    async fn first_checkout(
+        &self,
+        booking: &Booking,
+        until: OffsetDateTime,
+        now: OffsetDateTime,
+    ) -> Result<String, BookingError> {
+        let opened = self
+            .open_checkout(booking, booking.conditions.deposit, until, now)
+            .await;
+        if opened.is_err() {
+            self.ports.online.release_booking(booking.id, now).await?;
+        }
+        opened
+    }
+
+    /// Messages of a booking just made: none while the guest is paying by card.
+    fn created_messages(
+        &self,
+        booking: &Booking,
+        composer: &Composer,
+    ) -> anyhow::Result<Vec<OutgoingMessage>> {
+        let kind = match booking.status {
+            BookingStatus::PendingPayment => return Ok(Vec::new()),
+            BookingStatus::AwaitingTransfer => TemplateKind::TransferWaiting,
+            _ => TemplateKind::BookingConfirmed,
+        };
+        let mut messages = self.compose_with(booking, kind, composer)?;
+        composer.attach(&mut messages);
+        messages.extend(self.compose_with(booking, TemplateKind::NewBooking, composer)?);
+        Ok(messages)
     }
 
     /// Tells the owners which platforms could not be read before a booking (F014).
-    async fn tell_unchecked(
+    pub(crate) async fn tell_unchecked(
         &self,
         booking: &Booking,
         platforms: &[String],
@@ -792,7 +840,7 @@ impl BookingService {
 
     /// Messages of a template for a booking: to the guest (their email and phone) or to the
     /// owners (the notification addresses and phones of F025).
-    fn compose(
+    pub(crate) fn compose(
         &self,
         booking: &Booking,
         kind: TemplateKind,
@@ -885,7 +933,15 @@ impl BookingService {
                 (u16::from(booking.adults) + u16::from(booking.children)).to_string(),
             ),
             ("sejour.heure_arrivee", clock_time(booking.arrival_time)),
+            ("sejour.paiement", payment_text(&standing(booking), lang)),
             ("montants.total", money(conditions.stay_total)),
+            ("montants.paye", money(booking.paid_total)),
+            (
+                "montants.virement_echeance",
+                booking
+                    .transfer_due
+                    .map_or_else(|| none.to_owned(), |due| date_text(due, lang)),
+            ),
             ("montants.acompte", money(conditions.deposit)),
             ("montants.acompte_echeance", at_booking.to_owned()),
             ("montants.solde", money(conditions.balance)),
@@ -945,8 +1001,7 @@ impl BookingService {
     }
 
     fn arrival_time_changeable(&self, booking: &Booking) -> bool {
-        booking.status != BookingStatus::Cancelled
-            && paris_date(self.ports.clock.now()) < booking.arrival
+        booking.status.open().is_ok() && paris_date(self.ports.clock.now()) < booking.arrival
     }
 
     /// The guest changes their expected arrival time; the owners get an email.
@@ -956,9 +1011,7 @@ impl BookingService {
     /// Unknown token, cancelled booking, arrival day reached, invalid time, infrastructure.
     pub async fn change_arrival_time(&self, token: &str, minutes: u16) -> Result<(), BookingError> {
         let (booking, changeable) = self.track(token).await?;
-        if booking.status == BookingStatus::Cancelled {
-            return Err(BookingRuleError::Cancelled.into());
-        }
+        booking.status.open()?;
         if !changeable {
             return Err(BookingRuleError::TooLateToChange.into());
         }
@@ -1067,10 +1120,8 @@ impl BookingService {
         input: PaymentInput,
         author: UserId,
     ) -> Result<BookingStatus, BookingError> {
-        let booking = self.find(id).await?;
-        if booking.status == BookingStatus::Cancelled {
-            return Err(BookingRuleError::Cancelled.into());
-        }
+        let mut booking = self.find(id).await?;
+        booking.status.open()?;
         let cottage = self.ports.cottages.default_cottage().await?;
         let methods = self.ports.payment_info.load(cottage.id).await?.methods;
         let method = input.method.trim().to_owned();
@@ -1088,12 +1139,27 @@ impl BookingService {
         if !errors.is_empty() {
             return Err(BookingError::Invalid(errors));
         }
-        let paid = booking.paid_total + input.amount;
-        let status = BookingStatus::from_payments(
-            paid,
+        // The guest must not pay by card what the owners are recording.
+        self.close_checkout(id).await?;
+        let before = self.find(id).await?;
+        if before.paid_total != booking.paid_total {
+            return Err(BookingError::Changed);
+        }
+        let status = booking.status.after_payment(
+            booking.paid_total + input.amount,
             booking.conditions.deposit,
             booking.conditions.stay_total,
         );
+        let transferred =
+            booking.status == BookingStatus::AwaitingTransfer && status == BookingStatus::Paid;
+        booking.paid_total += input.amount;
+        booking.status = status;
+        let messages = if transferred {
+            let composer = self.composer().await?;
+            self.compose_with(&booking, TemplateKind::BookingPaid, &composer)?
+        } else {
+            Vec::new()
+        };
         let now = self.ports.clock.now();
         let description = format!(
             "Paiement reçu : {} par {} le {} (réservation {})",
@@ -1115,13 +1181,14 @@ impl BookingService {
                     author,
                     created_at: now,
                 },
-                booking.paid_total,
+                before.paid_total,
                 status,
                 &NewEvent {
                     description,
                     author: Some(author),
                     at: now,
                 },
+                &messages,
             )
             .await?;
         if recorded {
@@ -1148,10 +1215,9 @@ impl BookingService {
         if reason.is_empty() || reason.chars().count() > MAX_NOTE {
             return Err(BookingRuleError::CancelReason.into());
         }
+        self.find(id).await?.status.open()?;
+        self.close_checkout(id).await?;
         let mut booking = self.find(id).await?;
-        if booking.status == BookingStatus::Cancelled {
-            return Err(BookingRuleError::Cancelled.into());
-        }
         let now = self.ports.clock.now();
         let refund = refund_due(
             &booking.conditions.rules,
@@ -1508,7 +1574,7 @@ impl BookingService {
         Ok(recorded)
     }
 
-    /// The owners grant more time to pay the balance (F008).
+    /// The owners grant more time to pay the balance (F008) or a last-minute transfer (F009).
     ///
     /// # Errors
     ///
@@ -1520,34 +1586,36 @@ impl BookingService {
         author: UserId,
     ) -> Result<(), BookingError> {
         let booking = self.find(id).await?;
-        if booking.status == BookingStatus::Cancelled {
-            return Err(BookingRuleError::Cancelled.into());
-        }
+        booking.status.open()?;
         let today = paris_date(self.ports.clock.now());
         if due < today || due > booking.arrival {
             return Err(BookingRuleError::BalanceDue.into());
         }
+        let transfer = booking.status == BookingStatus::AwaitingTransfer;
+        let (what, previous) = if transfer {
+            ("virement", booking.transfer_due)
+        } else {
+            ("solde", booking.balance_due)
+        };
         let description = format!(
-            "Délai accordé pour le solde : {} → {}",
-            booking.balance_due.map_or_else(
+            "Délai accordé pour le {what} : {} → {}",
+            previous.map_or_else(
                 || "à la réservation".to_owned(),
                 |date| date_text(date, Lang::Fr)
             ),
             date_text(due, Lang::Fr)
         );
-        let changed = self
-            .ports
-            .bookings
-            .set_balance_due(
-                id,
-                due,
-                &NewEvent {
-                    description,
-                    author: Some(author),
-                    at: self.ports.clock.now(),
-                },
-            )
-            .await?;
+        let event = NewEvent {
+            description,
+            author: Some(author),
+            at: self.ports.clock.now(),
+        };
+        let bookings = &self.ports.bookings;
+        let changed = if transfer {
+            bookings.set_transfer_due(id, due, &event).await?
+        } else {
+            bookings.set_balance_due(id, due, &event).await?
+        };
         if changed {
             Ok(())
         } else {
@@ -1704,6 +1772,32 @@ impl BookingService {
                 tracing::warn!(%error, "cannot remove an old document");
             }
         });
+    }
+}
+
+/// The payment choice of the guest, checked against what is offered for the stay.
+fn chosen(
+    asked: Option<PaymentChoice>,
+    terms: &PaymentTerms,
+) -> Result<PaymentChoice, BookingRuleError> {
+    match (asked, terms.choices.as_slice()) {
+        (_, []) => Err(BookingRuleError::TooLateToPay),
+        (None, [only]) => Ok(*only),
+        (None, _) => Err(BookingRuleError::PaymentNotChosen),
+        (Some(choice), choices) if choices.contains(&choice) => Ok(choice),
+        (Some(_), _) => Err(BookingRuleError::PaymentNotOffered),
+    }
+}
+
+/// Where the payment of a booking stands.
+fn standing(booking: &Booking) -> PaymentStanding {
+    PaymentStanding {
+        status: booking.status,
+        paid: booking.paid_total,
+        deposit: booking.conditions.deposit,
+        stay_total: booking.conditions.stay_total,
+        balance_due: booking.balance_due,
+        transfer_due: booking.transfer_due,
     }
 }
 
