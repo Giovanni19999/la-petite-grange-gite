@@ -132,3 +132,4 @@ Feature: Prices per date range and per channel
 * v1 (2026-11-20): first version (draft).
 * v1 frozen (2026-11-21): channel settings editable here, fallback of a range to the default price of a channel, seed values, bulk apply left out.
 * v2 (2026-11-21): listed and net prices fill each other as they are typed, both editable (ADR-0018, at the owners' request), instead of a greyed suggestion; new scenario S13; mandatory "Valider" button for the default prices and for each range.
+* 2026-12-17: the prices of a stopped platform are hidden but kept (F013).

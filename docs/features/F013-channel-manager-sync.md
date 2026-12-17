@@ -1,7 +1,7 @@
 ---
 id: F013
 title: "Channel manager synchronisation, connection monitoring, platform retirement"
-status: frozen
+status: implemented
 version: 2
 adr: [ADR-0007, ADR-0008, ADR-0010, ADR-0019, ADR-0022, ADR-0026]
 ---
@@ -30,7 +30,7 @@ so that every channel stays up to date and I can stop a platform without losing 
 * Bookings typed in Beds24 itself, outside the platforms, are not stays of the site: the screen counts them and asks the owners to close those dates on the site.
 * **Monitoring**: a refused key, a refused request or an unreachable service starts an outage. It is tried again every minute; the owners receive one email after `alert_after_minutes` (30 by default) and one when it is back; the admin home shows it. From the alert on, linked platforms are read with iCal again until the service is back. Before a direct booking, a failed import is replaced at once by a reading of every iCal link.
 * Beds24 does not tell whether Airbnb or Booking is still connected to it: the screen says so and links to Beds24.
-* **Stopping a platform** (`active` → `retiring` → `inactive`): after a summary (stays to come, last departure, what to do on the platform), every night is closed there, through Beds24 when linked and in its iCal export in any case; existing stays are honoured and still read. It becomes `inactive` by itself after the last departure, then is no longer read. Prices, rates and stays are kept; its prices are hidden from "Tarifs". "Réactiver" brings everything back. The site itself cannot be stopped.
+* **Stopping a platform** (`active` → `retiring` → `inactive`): after a summary (stays to come, last departure, what to do on the platform), every night is closed there, through Beds24 when linked and in its iCal export in any case; existing stays are honoured and still read. It becomes `inactive` by itself after the last departure, then its iCal link is no longer read. Prices, rates and stays are kept; its prices are hidden from "Tarifs". "Réactiver" brings everything back. The site itself cannot be stopped.
 * History of what happened: links, stops, outages, changed and cancelled stays.
 
 ## Acceptance criteria
@@ -109,7 +109,18 @@ Feature: Channel manager synchronisation
 
 | Scenario | Test |
 |---|---|
-| F013-S01 → S10 | to be filled in when implemented |
+| F013-S01 | `Back/src/domain/channel_sync.rs`, `Back/tests/channel_manager.rs::f013_s01_*`, `Front/src/app/features/admin/channels/channels.page.spec.ts` |
+| F013-S02 | `Back/tests/channel_manager.rs::f013_s02_*`, `Front/src/app/features/admin/channels/channels.page.spec.ts` |
+| F013-S03 | `Back/src/infrastructure/beds24_tests.rs::f013_s03_*`, `Back/tests/channel_manager.rs::f013_s03_*`, `Front/src/app/features/admin/channels/channels.page.spec.ts` |
+| F013-S04 | `Back/tests/channel_manager.rs::f013_s04_s05_*`, `Front/src/app/features/admin/channels/channels.page.spec.ts`, `Front/src/app/features/admin/dashboard/dashboard.page.spec.ts` |
+| F013-S05 | `Back/tests/channel_manager.rs::f013_s04_s05_*` |
+| F013-S06 | `Back/src/infrastructure/beds24_tests.rs::f013_s06_*`, `Back/tests/channel_manager.rs::f013_s06_*`, `Front/src/app/features/admin/channels/channels.page.spec.ts`, `Front/src/app/features/admin/prices/prices.page.spec.ts` |
+| F013-S07 | `Back/src/config.rs::f013_s07_*` |
+| F013-S08 | `Back/src/domain/channel_sync.rs`, `Back/tests/channel_manager.rs::f013_s08_*`, `Front/src/app/features/admin/channels/channels.page.spec.ts` |
+| F013-S09 | `Back/tests/channel_manager.rs::f013_s09_*` |
+| F013-S10 | `Back/tests/channel_manager.rs::f013_s10_*` |
+
+The real Beds24 API is checked on demand, with the account of the owners, before leaving the trial mode: `cargo test --lib beds24_contract -- --ignored` (one far night written, read back, restored).
 
 ## Changelog
 

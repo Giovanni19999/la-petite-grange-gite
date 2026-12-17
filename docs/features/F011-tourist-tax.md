@@ -127,3 +127,4 @@ Feature: Tourist tax
 
 * v1 (2026-11-20): first version (draft).
 * v2 (2026-12-17): frozen. The rate follows the nights of the stay, not the booking date as the draft said (official guide, ADR-0025); rounding per adult and per night; own screen; guests of the platform stays typed by the owners; exemptions with their reason; ended platform stays kept; scenarios S07 to S09.
+* 2026-12-17: adults and children of a platform stay are filled in when the channel manager gives them (F013).
