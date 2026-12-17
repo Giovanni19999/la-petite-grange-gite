@@ -15,9 +15,9 @@ use time::{Date, Duration, OffsetDateTime};
 
 use crate::application::auth::Clock;
 use crate::application::calendar::{CottageId, CottageRepository};
+use crate::application::channel_manager::ChannelManagerService;
 use crate::application::health::BoxFuture;
 use crate::application::house_rules::HouseRulesService;
-use crate::application::ical::IcalService;
 use crate::application::messaging::{DocumentStore, MessagingService, QueuedMessage};
 use crate::application::online_payments::Composer;
 use crate::application::payment_gateway::{GatewayError, OnlinePaymentRepository, PaymentGateway};
@@ -423,8 +423,8 @@ pub struct BookingServices {
     pub rules: Arc<HouseRulesService>,
     pub messaging: Arc<MessagingService>,
     pub templates: Arc<TemplatesService>,
-    /// Reads the platforms' calendars just before a booking (F014).
-    pub ical: Arc<IcalService>,
+    /// Reads the platforms' stays just before a booking (F013, F014).
+    pub channels: Arc<ChannelManagerService>,
 }
 
 impl fmt::Debug for BookingPorts {
@@ -659,7 +659,7 @@ impl BookingService {
 
         // F014: the platforms' latest stays, read again; a platform that cannot be read does
         // not stop the booking (the owners are told).
-        let unchecked = self.services.ical.refresh_before_booking().await;
+        let unchecked = self.services.channels.refresh_before_booking().await;
         let (guest, quoted, message) = self.checked(&request, &rules).await?;
         let payment_terms = self.payment_terms(&rules, request.stay.arrival);
         let choice = chosen(request.payment, &payment_terms)?;

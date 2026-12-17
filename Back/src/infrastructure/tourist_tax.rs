@@ -48,8 +48,8 @@ macro_rules! platform_query {
     ($rest:literal) => {
         concat!(
             "SELECT FALSE AS direct, s.id, c.name AS platform, NULL AS reference, \
-             s.start_date AS arrival, s.end_date AS departure, NULL AS adults, \
-             NULL AS children, c.collects_tourist_tax AS collected, NULL AS amount, ",
+             s.start_date AS arrival, s.end_date AS departure, s.adults, \
+             s.children, c.collects_tourist_tax AS collected, NULL AS amount, ",
             record_columns!(),
             "FROM imported_stays s JOIN channels c ON c.id = s.channel_id \
              LEFT JOIN tourist_tax_records r ON r.imported_stay_id = s.id \

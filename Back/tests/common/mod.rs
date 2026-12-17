@@ -2,6 +2,7 @@
 //! Docker), the full router and HTTP helpers.
 #![allow(clippy::unwrap_used, clippy::missing_panics_doc, dead_code)] // each test file uses part of it
 
+pub mod fake_beds24;
 pub mod fake_stripe;
 
 use std::net::SocketAddr;
@@ -12,11 +13,15 @@ use axum::http::{Request, header};
 use axum::response::Response;
 use gite_api::application::auth::LoginThrottle;
 use gite_api::application::bookings::BookingService;
+use gite_api::application::channel_manager::ChannelManagerService;
 use gite_api::application::contact::ContactService;
 use gite_api::application::media::MediaSettings;
 use gite_api::application::messaging::MessagingService;
 use gite_api::application::reviews::ReviewService;
-use gite_api::config::{BookingConfig, ContactConfig, PaymentProvider, Secret, StripeConfig};
+use gite_api::config::{
+    Beds24Config, BookingConfig, ChannelManagerProvider, ContactConfig, PaymentProvider, Secret,
+    StripeConfig,
+};
 use gite_api::domain::auth::{Password, SessionPolicy};
 use gite_api::domain::media::{ImageSettings, UploadLimits};
 use gite_api::http::router;
@@ -54,6 +59,8 @@ pub struct TestApp {
     pub contact: Arc<ContactService>,
     /// Review use cases, to remind of the waiting ones by hand (F015).
     pub reviews: Arc<ReviewService>,
+    /// Exchanges with the platforms, to run a round of the background task by hand (F013).
+    pub channels: Arc<ChannelManagerService>,
     pub pool: MySqlPool,
 }
 
@@ -62,6 +69,20 @@ impl TestApp {
     /// emails and SMS are kept in memory.
     pub async fn start() -> Self {
         Self::start_paying(PaymentProvider::None).await
+    }
+
+    /// Same as [`TestApp::start`], with the Beds24 playing at `address` (F013).
+    pub async fn start_with_beds24(address: &str, trial: bool) -> Self {
+        let channels = if trial {
+            ChannelManagerProvider::Beds24Trial
+        } else {
+            ChannelManagerProvider::Beds24(Beds24Config {
+                refresh_token: Secret::new(fake_beds24::REFRESH_TOKEN),
+                room_id: fake_beds24::ROOM_ID,
+                base_url: address.to_owned(),
+            })
+        };
+        Self::start_in_memory(PaymentProvider::None, channels).await
     }
 
     /// Same as [`TestApp::start`], paid online at the Stripe playing at `address` (F027).
@@ -75,13 +96,17 @@ impl TestApp {
     }
 
     async fn start_paying(provider: PaymentProvider) -> Self {
+        Self::start_in_memory(provider, ChannelManagerProvider::None).await
+    }
+
+    async fn start_in_memory(provider: PaymentProvider, channels: ChannelManagerProvider) -> Self {
         let mailer = MemoryMailer::default();
         let sms = MemorySms::default();
         let senders = Senders {
             mailer: Arc::new(mailer.clone()),
             sms: Arc::new(sms.clone()),
         };
-        let mut app = Self::start_app(senders, provider).await;
+        let mut app = Self::start_app(senders, provider, channels).await;
         app.mailer = mailer;
         app.sms = sms;
         app
@@ -89,10 +114,14 @@ impl TestApp {
 
     /// Same as [`TestApp::start`] with the given senders (real SMTP, fake Brevo…).
     pub async fn start_with(senders: Senders) -> Self {
-        Self::start_app(senders, PaymentProvider::None).await
+        Self::start_app(senders, PaymentProvider::None, ChannelManagerProvider::None).await
     }
 
-    async fn start_app(senders: Senders, payment_provider: PaymentProvider) -> Self {
+    async fn start_app(
+        senders: Senders,
+        payment_provider: PaymentProvider,
+        channel_manager: ChannelManagerProvider,
+    ) -> Self {
         let container = Mariadb::default().start().await.unwrap();
         let host = container.get_host().await.unwrap();
         let port = container.get_host_port_ipv4(3306).await.unwrap();
@@ -145,6 +174,7 @@ impl TestApp {
                     max_messages: 3,
                     window: Duration::minutes(60),
                 },
+                channel_manager,
             },
             senders,
         )
@@ -156,6 +186,7 @@ impl TestApp {
             bookings: state.bookings.clone(),
             contact: state.contact.clone(),
             reviews: state.reviews.clone(),
+            channels: state.channels.clone(),
             router: router(state),
             _container: container,
             media_dir,

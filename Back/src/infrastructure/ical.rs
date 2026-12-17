@@ -12,6 +12,7 @@ use crate::application::calendar::CottageId;
 use crate::application::health::BoxFuture;
 use crate::application::ical::{Feed, FeedFetcher, IcalRepository, IcalSettings, ImportedStay};
 use crate::domain::calendar::{DateRange, paris_date};
+use crate::domain::channel_sync::PlatformStatus;
 use crate::domain::ical::{ExportEvent, FeedError, FeedEvent, MAX_FEED_BYTES};
 use crate::domain::messaging::OutgoingMessage;
 use crate::infrastructure::messaging::{Origin, insert_message};
@@ -39,6 +40,9 @@ struct FeedRow {
     channel_id: u64,
     code: String,
     name: String,
+    status: String,
+    linked: bool,
+    fallback: bool,
     import_url: Option<String>,
     export_token: Option<String>,
     last_attempt_at: Option<PrimitiveDateTime>,
@@ -55,6 +59,9 @@ impl From<FeedRow> for Feed {
             channel_id: row.channel_id,
             code: row.code,
             name: row.name,
+            status: PlatformStatus::parse(&row.status).unwrap_or(PlatformStatus::Active),
+            linked: row.linked,
+            fallback: row.fallback,
             import_url: row.import_url,
             export_token: row.export_token,
             last_attempt_at: row.last_attempt_at.map(PrimitiveDateTime::assume_utc),
@@ -74,6 +81,7 @@ struct StayRow {
     platform: String,
     start_date: Date,
     end_date: Date,
+    certain: bool,
     first_seen_at: PrimitiveDateTime,
     conflict_alert_sent_at: Option<PrimitiveDateTime>,
 }
@@ -124,7 +132,9 @@ impl IcalRepository for MariaDbIcal {
     fn feeds(&self) -> BoxFuture<'_, anyhow::Result<Vec<Feed>>> {
         Box::pin(async move {
             let rows: Vec<FeedRow> = sqlx::query_as(
-                "SELECT c.id AS channel_id, c.code, c.name, f.import_url, f.export_token, \
+                "SELECT c.id AS channel_id, c.code, c.name, c.status, c.linked, \
+                 (SELECT fallback FROM channel_manager) AS fallback, f.import_url, \
+                 f.export_token, \
                  f.last_attempt_at, f.last_success_at, f.last_error, f.stays_read, \
                  f.failing_since, f.failure_alert_sent_at \
                  FROM channels c LEFT JOIN ical_feeds f ON f.channel_id = c.id \
@@ -172,12 +182,15 @@ impl IcalRepository for MariaDbIcal {
             .context("cannot save the iCal address")?;
             if url.is_none() {
                 // The ended stays are kept for the tourist tax (F011, ADR-0025).
-                sqlx::query("DELETE FROM imported_stays WHERE channel_id = ? AND end_date > ?")
-                    .bind(channel_id)
-                    .bind(today)
-                    .execute(&self.pool)
-                    .await
-                    .context("cannot remove the imported stays")?;
+                sqlx::query(
+                    "DELETE FROM imported_stays \
+                     WHERE channel_id = ? AND end_date > ? AND source = 'ical'",
+                )
+                .bind(channel_id)
+                .bind(today)
+                .execute(&self.pool)
+                .await
+                .context("cannot remove the imported stays")?;
             }
             Ok(())
         })
@@ -202,7 +215,9 @@ impl IcalRepository for MariaDbIcal {
     fn feed_by_token<'a>(&'a self, token: &'a str) -> BoxFuture<'a, anyhow::Result<Option<Feed>>> {
         Box::pin(async move {
             let row: Option<FeedRow> = sqlx::query_as(
-                "SELECT c.id AS channel_id, c.code, c.name, f.import_url, f.export_token, \
+                "SELECT c.id AS channel_id, c.code, c.name, c.status, c.linked, \
+                 (SELECT fallback FROM channel_manager) AS fallback, f.import_url, \
+                 f.export_token, \
                  f.last_attempt_at, f.last_success_at, f.last_error, f.stays_read, \
                  f.failing_since, f.failure_alert_sent_at \
                  FROM ical_feeds f JOIN channels c ON c.id = f.channel_id \
@@ -229,12 +244,21 @@ impl IcalRepository for MariaDbIcal {
                 .begin()
                 .await
                 .context("cannot start a transaction")?;
-            let known: Vec<String> =
-                sqlx::query_scalar("SELECT uid FROM imported_stays WHERE channel_id = ?")
-                    .bind(channel_id)
-                    .fetch_all(&mut *tx)
-                    .await
-                    .context("cannot read the imported stays")?;
+            let known: Vec<String> = sqlx::query_scalar(
+                "SELECT uid FROM imported_stays WHERE channel_id = ? AND source = 'ical'",
+            )
+            .bind(channel_id)
+            .fetch_all(&mut *tx)
+            .await
+            .context("cannot read the imported stays")?;
+            let managed: Vec<RangeRow> = sqlx::query_as(
+                "SELECT start_date, end_date FROM imported_stays \
+                 WHERE channel_id = ? AND source = 'manager'",
+            )
+            .bind(channel_id)
+            .fetch_all(&mut *tx)
+            .await
+            .context("cannot read the stays of the channel manager")?;
             for uid in known
                 .iter()
                 .filter(|uid| !events.iter().any(|event| &event.uid == *uid))
@@ -251,7 +275,11 @@ impl IcalRepository for MariaDbIcal {
                 .await
                 .context("cannot remove an imported stay")?;
             }
-            for event in events {
+            for event in events.iter().filter(|event| {
+                !managed
+                    .iter()
+                    .any(|stay| stay.start_date == event.start && stay.end_date == event.end)
+            }) {
                 // New dates may make a new conflict: the alert can be sent again.
                 sqlx::query(
                     "INSERT INTO imported_stays \
@@ -351,7 +379,7 @@ impl IcalRepository for MariaDbIcal {
         Box::pin(async move {
             let rows: Vec<StayRow> = sqlx::query_as(
                 "SELECT s.id, s.channel_id, c.name AS platform, s.start_date, s.end_date, \
-                 s.first_seen_at, s.conflict_alert_sent_at \
+                 s.source = 'manager' AS certain, s.first_seen_at, s.conflict_alert_sent_at \
                  FROM imported_stays s JOIN channels c ON c.id = s.channel_id \
                  WHERE s.cottage_id = ? AND s.end_date > ? ORDER BY s.start_date, s.id",
             )
@@ -368,6 +396,7 @@ impl IcalRepository for MariaDbIcal {
                     platform: row.platform,
                     start: row.start_date,
                     end: row.end_date,
+                    certain: row.certain,
                     first_seen_at: row.first_seen_at.assume_utc(),
                     conflict_alert_sent_at: row
                         .conflict_alert_sent_at
@@ -390,8 +419,10 @@ impl IcalRepository for MariaDbIcal {
                  'paiement_abandonne') AND arrival < ? AND departure > ? \
                  UNION ALL SELECT start_date, COALESCE(end_date, ?) FROM blocked_periods \
                  WHERE cottage_id = ? AND start_date < ? AND (end_date IS NULL OR end_date > ?) \
+                 AND NOT (? AND start_date = ? AND end_date <=> ?) \
                  UNION ALL SELECT start_date, end_date FROM imported_stays \
-                 WHERE cottage_id = ? AND channel_id <> ? AND start_date < ? AND end_date > ?",
+                 WHERE cottage_id = ? AND channel_id <> ? AND start_date < ? AND end_date > ? \
+                 AND NOT (? AND source = 'ical' AND start_date = ? AND end_date = ?)",
             )
             .bind(cottage.0)
             .bind(stay.end)
@@ -400,10 +431,16 @@ impl IcalRepository for MariaDbIcal {
             .bind(cottage.0)
             .bind(stay.end)
             .bind(stay.start)
+            .bind(stay.certain)
+            .bind(stay.start)
+            .bind(stay.end)
             .bind(cottage.0)
             .bind(stay.channel_id)
             .bind(stay.end)
             .bind(stay.start)
+            .bind(stay.certain)
+            .bind(stay.start)
+            .bind(stay.end)
             .fetch_all(&self.pool)
             .await
             .context("cannot read what overlaps an imported stay")?;

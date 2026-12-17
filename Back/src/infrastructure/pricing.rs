@@ -12,6 +12,7 @@ use crate::application::pricing::{
     Channel, PriceBook, PriceChange, PricedRange, PricingRepository, PricingSettings,
 };
 use crate::domain::auth::UserId;
+use crate::domain::channel_sync::PlatformStatus;
 use crate::domain::pricing::{ChannelPrice, ChannelRates, RangeInput};
 
 fn to_db(value: OffsetDateTime) -> PrimitiveDateTime {
@@ -36,6 +37,7 @@ impl MariaDbPricing {
 struct ChannelRow {
     code: String,
     name: String,
+    status: String,
     commission_bp: u16,
     payment_fees_bp: u16,
     vat_on_commission: bool,
@@ -85,7 +87,7 @@ impl PricingRepository for MariaDbPricing {
     fn load(&self, cottage: CottageId) -> BoxFuture<'_, anyhow::Result<PriceBook>> {
         Box::pin(async move {
             let channels: Vec<ChannelRow> = sqlx::query_as(
-                "SELECT code, name, commission_bp, payment_fees_bp, vat_on_commission \
+                "SELECT code, name, status, commission_bp, payment_fees_bp, vat_on_commission \
                  FROM channels ORDER BY position, id",
             )
             .fetch_all(&self.pool)
@@ -138,6 +140,8 @@ impl PricingRepository for MariaDbPricing {
                     .map(|row| Channel {
                         code: row.code,
                         name: row.name,
+                        status: PlatformStatus::parse(&row.status)
+                            .unwrap_or(PlatformStatus::Active),
                         rates: ChannelRates {
                             commission_bp: row.commission_bp,
                             payment_fees_bp: row.payment_fees_bp,

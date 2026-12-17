@@ -7,13 +7,17 @@ use gite_api::cli::{self, Cli, Command};
 use gite_api::config::Config;
 use gite_api::http::server;
 use gite_api::telemetry;
-use gite_api::wiring::{Infrastructure, Migrations};
+use gite_api::wiring::{self, Infrastructure, Migrations};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
     // A missing .env file is fine: variables may come from the real environment.
     let _ = dotenvy::dotenv();
+    // Gives a value of the configuration: it cannot need a complete one.
+    if matches!(cli.command, Some(Command::Beds24Token)) {
+        return cli::run_beds24_token(wiring::beds24_token).await;
+    }
     let config = Config::from_env().context("invalid configuration")?;
     telemetry::init(config.log_format);
 
@@ -38,5 +42,6 @@ async fn main() -> anyhow::Result<()> {
             infrastructure.shutdown().await;
             result
         }
+        Command::Beds24Token => Ok(()),
     }
 }

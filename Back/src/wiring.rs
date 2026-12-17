@@ -17,6 +17,9 @@ use crate::application::bookings::{
     BookingPorts, BookingService, BookingServices, BookingSettings,
 };
 use crate::application::calendar::{CalendarPorts, CalendarService};
+use crate::application::channel_manager::{
+    ChannelManagerPorts, ChannelManagerService, ManagerMode,
+};
 use crate::application::contact::{ContactService, ContactSettings};
 use crate::application::house_rules::HouseRulesService;
 use crate::application::ical::IcalService;
@@ -30,13 +33,18 @@ use crate::application::quote::QuoteService;
 use crate::application::reviews::{ReviewPorts, ReviewService};
 use crate::application::templates::TemplatesService;
 use crate::application::tourist_tax::TouristTaxService;
-use crate::config::{BookingConfig, Config, ContactConfig, PaymentProvider, SmsProvider};
+use crate::config::{
+    BookingConfig, ChannelManagerProvider, Config, ContactConfig, PaymentProvider, Secret,
+    SmsProvider,
+};
 use crate::domain::auth::SessionPolicy;
 use crate::infrastructure::auth::{
     Argon2Hasher, MariaDbSessions, MariaDbUsers, OsRandom, SystemClock,
 };
+use crate::infrastructure::beds24::{self, Beds24};
 use crate::infrastructure::bookings::MariaDbBookings;
 use crate::infrastructure::calendar::{MariaDbBlockedPeriods, MariaDbCottages};
+use crate::infrastructure::channel_manager::MariaDbChannelManager;
 use crate::infrastructure::contact::MariaDbContact;
 use crate::infrastructure::documents::FsDocuments;
 use crate::infrastructure::house_rules::MariaDbHouseRules;
@@ -156,6 +164,7 @@ impl Infrastructure {
             state.messaging.clone(),
             state.bookings.clone(),
             state.ical.clone(),
+            state.channels.clone(),
             state.contact.clone(),
             state.reviews.clone(),
             Duration::from_secs(u64::from(self.config.messaging.worker_interval_seconds)),
@@ -268,8 +277,8 @@ async fn settle_bookings(bookings: &BookingService) {
     }
 }
 
-/// Background task: marks the messages interrupted by a stop `to_check`, then sends the due
-/// messages every `interval`, reads the iCal feeds that are due, looks for late
+/// Background task: marks the messages interrupted by a stop `to_check`, then exchanges with
+/// the channel manager and sends the due messages every `interval`, reads the iCal feeds that are due, looks for late
 /// deposits, forgets the old contact messages and reminds of the waiting reviews every hour,
 /// until aborted.
 #[must_use]
@@ -277,6 +286,7 @@ pub fn spawn_message_worker(
     messaging: Arc<MessagingService>,
     bookings: Arc<BookingService>,
     ical: Arc<IcalService>,
+    channels: Arc<ChannelManagerService>,
     contact: Arc<ContactService>,
     reviews: Arc<ReviewService>,
     interval: Duration,
@@ -293,6 +303,10 @@ pub fn spawn_message_worker(
         let mut last_ical: Option<tokio::time::Instant> = None;
         loop {
             ticker.tick().await;
+            // At every round: a booking must close its nights on the platforms at once (F013).
+            if let Err(error) = channels.sync_due().await {
+                tracing::error!(%error, "channel manager round failed");
+            }
             if last_ical.is_none_or(|at| at.elapsed() >= ICAL_CHECK) {
                 last_ical = Some(tokio::time::Instant::now());
                 if let Err(error) = ical.sync_due().await {
@@ -361,6 +375,49 @@ fn payment_gateway(provider: &PaymentProvider) -> anyhow::Result<Arc<dyn Payment
         PaymentProvider::None => Arc::new(NoPayment),
         PaymentProvider::Stripe(config) => Arc::new(StripeGateway::new(config)?),
     })
+}
+
+/// Exchanges the invite code of the owners for the refresh token of the site (F013).
+///
+/// # Errors
+///
+/// Code refused or already used, Beds24 unreachable.
+pub async fn beds24_token(code: Secret) -> anyhow::Result<Secret> {
+    beds24::refresh_token(&crate::config::beds24_api_url(), &code).await
+}
+
+/// The configured channel manager (ADR-0026).
+fn manager_mode(provider: &ChannelManagerProvider) -> anyhow::Result<ManagerMode> {
+    Ok(match provider {
+        ChannelManagerProvider::None => ManagerMode::None,
+        ChannelManagerProvider::Beds24Trial => ManagerMode::Trial {
+            name: beds24::NAME,
+            panel_url: beds24::PANEL_URL,
+        },
+        ChannelManagerProvider::Beds24(config) => ManagerMode::Live(Arc::new(Beds24::new(config)?)),
+    })
+}
+
+/// Builds the channel manager exchanges (F013) backed by `MariaDB`.
+fn channel_manager_service(
+    pool: &MySqlPool,
+    pricing: Arc<PricingService>,
+    messaging: Arc<MessagingService>,
+    ical: Arc<IcalService>,
+    settings: &StateSettings,
+) -> anyhow::Result<Arc<ChannelManagerService>> {
+    Ok(Arc::new(ChannelManagerService::new(
+        ChannelManagerPorts {
+            repository: Arc::new(MariaDbChannelManager::new(pool.clone())),
+            cottages: Arc::new(MariaDbCottages::new(pool.clone())),
+            pricing,
+            messaging,
+            ical,
+            clock: Arc::new(SystemClock),
+        },
+        manager_mode(&settings.channel_manager)?,
+        &settings.bookings.site_url,
+    )))
 }
 
 /// Builds the contact form (F017) backed by `MariaDB`.
@@ -432,6 +489,7 @@ pub struct StateSettings {
     pub availability_max_days: u32,
     pub bookings: BookingConfig,
     pub contact: ContactConfig,
+    pub channel_manager: ChannelManagerProvider,
 }
 
 impl StateSettings {
@@ -445,8 +503,21 @@ impl StateSettings {
             availability_max_days: config.availability_max_days,
             bookings: config.bookings.clone(),
             contact: config.contact,
+            channel_manager: config.channel_manager.clone(),
         }
     }
+}
+
+/// Builds the prices (F006) backed by `MariaDB`.
+fn pricing_service(pool: &MySqlPool, max_days: u32) -> Arc<PricingService> {
+    Arc::new(PricingService::new(
+        PricingPorts {
+            cottages: Arc::new(MariaDbCottages::new(pool.clone())),
+            prices: Arc::new(MariaDbPricing::new(pool.clone())),
+            clock: Arc::new(SystemClock),
+        },
+        max_days,
+    ))
 }
 
 /// Builds the full application state.
@@ -467,14 +538,7 @@ pub fn app_state(
     )?);
     let documents: Arc<dyn DocumentStore> = Arc::new(FsDocuments::new(&settings.media_dir)?);
     let calendar = Arc::new(calendar_service(pool, availability_max_days));
-    let pricing = Arc::new(PricingService::new(
-        PricingPorts {
-            cottages: Arc::new(MariaDbCottages::new(pool.clone())),
-            prices: Arc::new(MariaDbPricing::new(pool.clone())),
-            clock: Arc::new(SystemClock),
-        },
-        availability_max_days,
-    ));
+    let pricing = pricing_service(pool, availability_max_days);
     let house_rules = house_rules_service(pool);
     let offers = Arc::new(OffersService::new(
         Arc::new(MariaDbCottages::new(pool.clone())),
@@ -502,6 +566,13 @@ pub fn app_state(
         Arc::new(SystemClock),
     ));
     let ical = ical_service(pool, messaging.clone(), &settings.bookings.site_url)?;
+    let channels = channel_manager_service(
+        pool,
+        pricing.clone(),
+        messaging.clone(),
+        ical.clone(),
+        settings,
+    )?;
     let bookings_db = Arc::new(MariaDbBookings::new(pool.clone()));
     let payments = payment_gateway(&settings.bookings.payment_provider)?;
     let bookings = Arc::new(BookingService::new(
@@ -521,7 +592,7 @@ pub fn app_state(
             rules: house_rules.clone(),
             messaging: messaging.clone(),
             templates: templates.clone(),
-            ical: ical.clone(),
+            channels: channels.clone(),
         },
         BookingSettings {
             site_url: settings.bookings.site_url.clone(),
@@ -551,6 +622,7 @@ pub fn app_state(
         templates,
         bookings,
         ical,
+        channels,
         contact,
         reviews,
         serve_media_dir: None,

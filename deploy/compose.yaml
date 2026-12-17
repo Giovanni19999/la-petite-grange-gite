@@ -45,6 +45,10 @@ services:
       PAYMENT_MODE: ${PAYMENT_MODE:-sandbox}
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      CHANNEL_MANAGER: ${CHANNEL_MANAGER:-none}
+      CHANNEL_MANAGER_DRY_RUN: ${CHANNEL_MANAGER_DRY_RUN:-true}
+      BEDS24_ROOM_ID: ${BEDS24_ROOM_ID:-}
+      BEDS24_REFRESH_TOKEN: ${BEDS24_REFRESH_TOKEN:-}
     volumes:
       - media:/data/media
     depends_on:

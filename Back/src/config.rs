@@ -134,6 +134,27 @@ pub struct StripeConfig {
     pub base_url: String,
 }
 
+/// Channel manager (ADR-0007, ADR-0026), chosen by `CHANNEL_MANAGER`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChannelManagerProvider {
+    /// iCal only (F014).
+    None,
+    /// Beds24 in trial mode: it is not called, no account is needed.
+    Beds24Trial,
+    Beds24(Beds24Config),
+}
+
+/// Beds24 account (ADR-0026).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Beds24Config {
+    /// `BEDS24_REFRESH_TOKEN` or the content of `BEDS24_REFRESH_TOKEN_FILE`.
+    pub refresh_token: Secret,
+    /// Number of the cottage ("room") at Beds24.
+    pub room_id: u64,
+    /// `https://beds24.com/api/v2` except in tests.
+    pub base_url: String,
+}
+
 /// Technical settings of the direct bookings (F007).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BookingConfig {
@@ -181,6 +202,8 @@ pub struct Config {
     pub bookings: BookingConfig,
     /// Contact form.
     pub contact: ContactConfig,
+    /// Exchanges with the platforms.
+    pub channel_manager: ChannelManagerProvider,
 }
 
 /// Configuration error, always naming the faulty variable.
@@ -218,6 +241,8 @@ mod defaults {
     pub const PAYMENT_PROVIDER: &str = "none";
     pub const PAYMENT_MODE: &str = "sandbox";
     pub const STRIPE_API_URL: &str = "https://api.stripe.com";
+    pub const CHANNEL_MANAGER: &str = "none";
+    pub const BEDS24_API_URL: &str = "https://beds24.com/api/v2";
     pub const SITE_URL: &str = "http://localhost:4200";
     pub const BOOKING_MAX_ATTEMPTS: &str = "5";
     pub const BOOKING_WINDOW_MINUTES: &str = "60";
@@ -338,6 +363,7 @@ impl Config {
             messaging: messaging_config(&lookup)?,
             bookings: booking_config(&lookup)?,
             contact: contact_config(&lookup)?,
+            channel_manager: channel_manager_config(&lookup)?,
         })
     }
 }
@@ -470,6 +496,46 @@ fn stripe_config(lookup: &impl Fn(&str) -> Option<String>) -> Result<StripeConfi
         webhook_secret,
         base_url: optional(lookup, "STRIPE_API_URL", defaults::STRIPE_API_URL),
     })
+}
+
+/// Address of the API of Beds24 (`BEDS24_API_URL` in tests).
+#[must_use]
+pub fn beds24_api_url() -> String {
+    optional(
+        &|name: &str| std::env::var(name).ok(),
+        "BEDS24_API_URL",
+        defaults::BEDS24_API_URL,
+    )
+}
+
+/// Channel manager (F013, ADR-0026): trial mode unless it is turned off.
+fn channel_manager_config(
+    lookup: &impl Fn(&str) -> Option<String>,
+) -> Result<ChannelManagerProvider, ConfigError> {
+    match optional(lookup, "CHANNEL_MANAGER", defaults::CHANNEL_MANAGER).as_str() {
+        "none" => Ok(ChannelManagerProvider::None),
+        "beds24" if boolean(lookup, "CHANNEL_MANAGER_DRY_RUN", "true")? => {
+            Ok(ChannelManagerProvider::Beds24Trial)
+        }
+        "beds24" => Ok(ChannelManagerProvider::Beds24(Beds24Config {
+            refresh_token: secret(lookup, "BEDS24_REFRESH_TOKEN", "BEDS24_REFRESH_TOKEN_FILE")?
+                .ok_or(ConfigError::Missing("BEDS24_REFRESH_TOKEN"))?,
+            room_id: lookup("BEDS24_ROOM_ID")
+                .filter(|value| !value.trim().is_empty())
+                .ok_or(ConfigError::Missing("BEDS24_ROOM_ID"))?
+                .trim()
+                .parse()
+                .map_err(|_| ConfigError::Invalid {
+                    variable: "BEDS24_ROOM_ID",
+                    reason: "must be the number of the room at Beds24".to_owned(),
+                })?,
+            base_url: optional(lookup, "BEDS24_API_URL", defaults::BEDS24_API_URL),
+        })),
+        other => Err(ConfigError::Invalid {
+            variable: "CHANNEL_MANAGER",
+            reason: format!("\"{other}\" is not one of: none, beds24"),
+        }),
+    }
 }
 
 /// Direct bookings (F007, ADR-0020): payment provider, site address, rate limit.
@@ -678,6 +744,47 @@ mod tests {
             ConfigError::Missing("STRIPE_WEBHOOK_SECRET")
         );
         assert!(config(&[live[0], live[1], ("STRIPE_WEBHOOK_SECRET", "whsec_only")]).is_ok());
+    }
+
+    #[test]
+    fn f013_s07_beds24_needs_its_secret_out_of_trial_mode() {
+        let config = |extra: &[(&'static str, &'static str)]| {
+            let mut pairs = VALID.to_vec();
+            pairs.extend(extra);
+            Config::from_lookup(lookup_from(&pairs)).map(|config| config.channel_manager)
+        };
+        let beds24 = ("CHANNEL_MANAGER", "beds24");
+        let live = ("CHANNEL_MANAGER_DRY_RUN", "false");
+        let token = ("BEDS24_REFRESH_TOKEN", "refresh-only");
+        assert_eq!(config(&[]).unwrap(), ChannelManagerProvider::None);
+        assert_eq!(
+            config(&[beds24]).unwrap(),
+            ChannelManagerProvider::Beds24Trial
+        );
+        assert_eq!(
+            config(&[beds24, live]).unwrap_err(),
+            ConfigError::Missing("BEDS24_REFRESH_TOKEN")
+        );
+        assert_eq!(
+            config(&[beds24, live, token]).unwrap_err(),
+            ConfigError::Missing("BEDS24_ROOM_ID")
+        );
+        let ready = config(&[beds24, live, token, ("BEDS24_ROOM_ID", "123456")]).unwrap();
+        assert!(!format!("{ready:?}").contains("refresh-only"));
+        assert!(matches!(
+            ready,
+            ChannelManagerProvider::Beds24(Beds24Config {
+                room_id: 123_456,
+                ..
+            })
+        ));
+        assert!(matches!(
+            config(&[("CHANNEL_MANAGER", "other")]).unwrap_err(),
+            ConfigError::Invalid {
+                variable: "CHANNEL_MANAGER",
+                ..
+            }
+        ));
     }
 
     #[test]
