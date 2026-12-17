@@ -3,6 +3,7 @@ import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
 
 import { IsoDate } from '../../../../shared/dates/dates';
+import { PlatformStatus } from '../../channels/data-access/channels.api';
 
 /** Price of a channel per night, in cents: what the guest pays and what the owners keep. */
 export interface ChannelPrice {
@@ -19,6 +20,7 @@ export interface ChannelRates {
 export interface Channel extends ChannelRates {
   code: string;
   name: string;
+  status: PlatformStatus;
   /** Share of the listed price the channel keeps, in basis points. */
   effective_bp: number;
 }

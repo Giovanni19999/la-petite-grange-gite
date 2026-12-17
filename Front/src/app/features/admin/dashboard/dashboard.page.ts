@@ -5,6 +5,7 @@ import { firstValueFrom } from 'rxjs';
 
 import { LOGIN_PATH } from '../../../core/auth/auth.guard';
 import { AuthStore } from '../../../core/auth/auth.store';
+import { ChannelsApi } from '../channels/data-access/channels.api';
 import { ContactMessagesApi } from '../contact/data-access/contact-messages.api';
 import { MessagingApi } from '../messaging/data-access/messaging.api';
 import { ReviewsAdminApi } from '../reviews/data-access/reviews-admin.api';
@@ -48,6 +49,7 @@ import { TouristTaxApi } from '../tourist-tax/data-access/tourist-tax.api';
         <a hlmBtn variant="outline" routerLink="/admin/medias">Médiathèque</a>
         <a hlmBtn variant="outline" routerLink="/admin/fermetures">Fermetures</a>
         <a hlmBtn variant="outline" routerLink="/admin/calendriers">Calendriers iCal</a>
+        <a hlmBtn variant="outline" routerLink="/admin/plateformes">Plateformes</a>
         <a hlmBtn variant="outline" routerLink="/admin/tarifs">Tarifs</a>
         <a hlmBtn variant="outline" routerLink="/admin/promotions">Promotions et options</a>
         <a hlmBtn variant="outline" routerLink="/admin/taxe-de-sejour">Taxe de séjour</a>
@@ -55,6 +57,16 @@ import { TouristTaxApi } from '../tourist-tax/data-access/tourist-tax.api';
         <a hlmBtn variant="outline" routerLink="/admin/modeles">Modèles de messages</a>
         <a hlmBtn variant="outline" routerLink="/admin/messages">Envoi des messages</a>
       </nav>
+      @if (platformOutage()) {
+        <p
+          class="mt-6 rounded-lg border border-destructive p-3 text-sm"
+          role="alert"
+          data-testid="platform-outage"
+        >
+          Les échanges avec Airbnb et Booking sont interrompus.
+          <a routerLink="/admin/plateformes" class="underline">Voir les plateformes</a>
+        </p>
+      }
       @if (renewalDue()) {
         <p
           class="mt-6 rounded-lg border border-destructive p-3 text-sm"
@@ -86,6 +98,7 @@ export class DashboardPage {
   private readonly contact = inject(ContactMessagesApi);
   private readonly reviews = inject(ReviewsAdminApi);
   private readonly touristTax = inject(TouristTaxApi);
+  private readonly channels = inject(ChannelsApi);
   /** Failed or to-check messages (F025). */
   protected readonly messageProblems = signal(0);
   /** Messages of the contact form to read (F017). */
@@ -95,11 +108,23 @@ export class DashboardPage {
   /** The classification of the cottage ends soon or has ended (F011). */
   protected readonly renewalDue = signal(false);
 
+  /** The channel manager has not answered for a while (F013). */
+  protected readonly platformOutage = signal(false);
+
   constructor() {
+    void this.loadOutage();
     void this.loadProblems();
     void this.loadUnread();
     void this.loadWaiting();
     void this.loadRenewal();
+  }
+
+  private async loadOutage(): Promise<void> {
+    try {
+      this.platformOutage.set((await firstValueFrom(this.channels.outage())).outage);
+    } catch {
+      this.platformOutage.set(false);
+    }
   }
 
   private async loadRenewal(): Promise<void> {

@@ -63,6 +63,20 @@ import { IcalApi, IcalFeed, IcalScreen, ReadResult } from './data-access/ical.ap
         @for (feed of v.feeds; track feed.code) {
           <section class="flex flex-col gap-3 rounded-lg border p-4" [attr.data-feed]="feed.code">
             <h2 class="text-lg font-semibold">{{ feed.name }}</h2>
+            @if (feed.linked || feed.status !== 'active') {
+              <p class="rounded-md bg-muted p-3 text-sm" data-testid="managed">
+                @if (feed.linked) {
+                  Reliée au channel manager : ce lien n'est lu que si le service ne répond plus.
+                  Gardez-le renseigné.
+                }
+                @if (feed.status === 'retiring') {
+                  Arrêt en cours : le lien du site ferme toutes les dates.
+                } @else if (feed.status === 'inactive') {
+                  Plateforme arrêtée : ce lien n'est plus lu.
+                }
+                <a routerLink="/admin/plateformes" class="underline">Voir les plateformes</a>
+              </p>
+            }
             <form
               class="flex flex-col gap-2 text-sm"
               (submit)="$event.preventDefault(); saveUrl(feed, url.value)"

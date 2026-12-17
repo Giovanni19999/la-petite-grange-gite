@@ -8,6 +8,7 @@ const CHANNELS: Channel[] = [
   {
     code: 'direct',
     name: 'Site',
+    status: 'active',
     commission_bp: 0,
     payment_fees_bp: 0,
     vat_on_commission: false,
@@ -16,6 +17,7 @@ const CHANNELS: Channel[] = [
   {
     code: 'airbnb',
     name: 'Airbnb',
+    status: 'active',
     commission_bp: 1550,
     payment_fees_bp: 0,
     vat_on_commission: true,
@@ -24,6 +26,7 @@ const CHANNELS: Channel[] = [
   {
     code: 'booking',
     name: 'Booking',
+    status: 'active',
     commission_bp: 1500,
     payment_fees_bp: 140,
     vat_on_commission: true,

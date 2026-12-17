@@ -15,6 +15,7 @@ const BOOK: PriceBook = {
     {
       code: 'direct',
       name: 'Site',
+      status: 'active',
       commission_bp: 0,
       payment_fees_bp: 0,
       vat_on_commission: false,
@@ -23,6 +24,7 @@ const BOOK: PriceBook = {
     {
       code: 'airbnb',
       name: 'Airbnb',
+      status: 'active',
       commission_bp: 1550,
       payment_fees_bp: 0,
       vat_on_commission: true,
@@ -31,6 +33,7 @@ const BOOK: PriceBook = {
     {
       code: 'booking',
       name: 'Booking',
+      status: 'active',
       commission_bp: 1500,
       payment_fees_bp: 140,
       vat_on_commission: true,
@@ -66,7 +69,10 @@ describe('F006 prices page', () => {
       providers: [
         provideHttpClient(),
         provideHttpClientTesting(),
-        provideRouter([{ path: 'admin/tarifs', component: PricesPage }]),
+        provideRouter([
+          { path: 'admin/tarifs', component: PricesPage },
+          { path: '', pathMatch: 'full', children: [] },
+        ]),
       ],
     });
     harness = await RouterTestingHarness.create();
@@ -77,8 +83,8 @@ describe('F006 prices page', () => {
 
   afterEach(() => http.verify());
 
-  async function flushBook(): Promise<void> {
-    http.expectOne(BASE).flush(BOOK);
+  async function flushBook(book = BOOK): Promise<void> {
+    http.expectOne(BASE).flush(book);
     await settle();
     http.expectOne((request) => request.url === `${BASE}/nights`).flush([]);
     await settle();
@@ -156,6 +162,32 @@ describe('F006 prices page', () => {
       min_nights: 3,
       prices: { direct: { listed: 12_000, net: 12_000 }, airbnb: { listed: 15_000, net: 12_200 } },
     });
+    request.flush(null, { status: 204, statusText: 'No Content' });
+    await settle();
+    await flushBook();
+  });
+
+  it('F013-S06 hides a stopped platform and keeps its prices when a range is saved', async () => {
+    const booking = { listed: 15_000, net: 12_000 };
+    await harness.navigateByUrl('/');
+    await harness.navigateByUrl('/admin/tarifs');
+    await flushBook({
+      ...BOOK,
+      channels: BOOK.channels.map((channel) =>
+        channel.code === 'booking' ? { ...channel, status: 'inactive' } : channel,
+      ),
+      ranges: [{ ...BOOK.ranges[0], prices: { ...BOOK.ranges[0].prices, booking } }],
+    });
+    const range = page().querySelector<HTMLElement>('[data-range="4"]')!;
+    expect(field(range, 'booking', 'listed')).toBeNull();
+    expect(field(defaults(), 'booking', 'listed')).toBeNull();
+    await type(field(range, 'airbnb', 'listed'), '150');
+    buttons('Valider', range)[0].click();
+    await settle();
+    confirm();
+    await settle();
+    const request = http.expectOne(`${BASE}/ranges/4`);
+    expect(request.request.body.prices.booking).toEqual(booking);
     request.flush(null, { status: 204, statusText: 'No Content' });
     await settle();
     await flushBook();

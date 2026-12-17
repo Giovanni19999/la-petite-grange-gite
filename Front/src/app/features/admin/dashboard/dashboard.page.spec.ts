@@ -36,6 +36,22 @@ describe('admin home', () => {
     );
   });
 
+  it('F013-S04 warns when the channel manager does not answer', async () => {
+    TestBed.configureTestingModule({
+      providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+    });
+    const fixture = TestBed.createComponent(DashboardPage);
+    const http = TestBed.inject(HttpTestingController);
+    http.expectOne('/api/admin/channel-manager/outage').flush({ outage: true });
+    http.match(() => true).forEach((request) => request.flush({ count: 0 }));
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const page = fixture.nativeElement as HTMLElement;
+    expect(page.querySelector('[data-testid="platform-outage"]')!.textContent).toContain(
+      'interrompus',
+    );
+  });
+
   it('F011-S06 warns when the classification is to be renewed', async () => {
     TestBed.configureTestingModule({
       providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
