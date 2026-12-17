@@ -50,6 +50,11 @@ export const adminRoutes: Routes = [
         loadComponent: () => import('./house-rules/house-rules.page').then((m) => m.HouseRulesPage),
       },
       {
+        path: 'taxe-de-sejour',
+        title: 'Taxe de séjour - La Petite Grange',
+        loadComponent: () => import('./tourist-tax/tourist-tax.page').then((m) => m.TouristTaxPage),
+      },
+      {
         path: 'messages',
         title: 'Envoi des messages - La Petite Grange',
         loadComponent: () => import('./messaging/messaging.page').then((m) => m.MessagingPage),

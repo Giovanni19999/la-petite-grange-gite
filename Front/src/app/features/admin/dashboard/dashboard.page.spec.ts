@@ -35,4 +35,18 @@ describe('admin home', () => {
       '1 à modérer',
     );
   });
+
+  it('F011-S06 warns when the classification is to be renewed', async () => {
+    TestBed.configureTestingModule({
+      providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+    });
+    const fixture = TestBed.createComponent(DashboardPage);
+    const http = TestBed.inject(HttpTestingController);
+    http.expectOne('/api/admin/tourist-tax').flush({ renewal_due: true });
+    http.match(() => true).forEach((request) => request.flush({ count: 0 }));
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const page = fixture.nativeElement as HTMLElement;
+    expect(page.querySelector('[data-testid="renewal"]')!.textContent).toContain('à renouveler');
+  });
 });

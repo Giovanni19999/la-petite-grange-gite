@@ -9,6 +9,7 @@ import { vi } from 'vitest';
 import { BookingDetailPage } from './booking-detail.page';
 import { BookingsListPage, paymentState } from './bookings-list.page';
 import { BookingDetail, BookingSummary } from './data-access/bookings.api';
+import { TaxStay } from '../tourist-tax/data-access/tourist-tax.api';
 
 const SUMMARY: BookingSummary = {
   id: 1,
@@ -84,6 +85,25 @@ const DETAIL: BookingDetail = {
   messages: [],
 };
 
+const TAX_STAY: TaxStay = {
+  origin: 'direct',
+  id: 1,
+  platform: null,
+  reference: 'LPG-2027-0001',
+  arrival: '2027-07-10',
+  departure: '2027-07-13',
+  nights: 3,
+  guests: { adults: 2, exempt_adults: 0, exemption_reason: '', children: 1 },
+  no_stay: false,
+  collected: false,
+  taxed_nights: 6,
+  per_adult: 561,
+  due: 1_122,
+  missing: 1_122,
+  receipt: null,
+  state: 'expected',
+};
+
 describe('F007 payment state of the list', () => {
   it('says what is expected', () => {
     expect(paymentState(SUMMARY)).toBe('Acompte en retard');
@@ -137,6 +157,10 @@ describe('F007 bookings screens', () => {
       http
         .expectOne((request) => request.url === '/api/admin/bookings/1/cancellation')
         .flush({ paid: 24_000, refund_due: 24_000, free_until: '2027-06-11', policy: 'x' });
+      await settle();
+      http
+        .match('/api/admin/tourist-tax/stays/direct/1')
+        .forEach((request) => request.flush(TAX_STAY));
       await settle();
     }
   }
@@ -227,6 +251,39 @@ describe('F007 bookings screens', () => {
       amounts: { ...DETAIL.amounts, paid: 24_000 },
     });
     expect(page().querySelector('[data-testid="status"]')!.textContent).toContain('Acompte reçu');
+  });
+
+  it('F011-S02 F011-S07 records the guests who came and the tax received', async () => {
+    await openDetail();
+    const tax = () => page().querySelector('[data-testid="tourist-tax"]')!;
+    const input = (name: string) => tax().querySelector<HTMLInputElement>(`[name="${name}"]`)!;
+    expect(tax().querySelector('[data-testid="tax-state"]')!.textContent).toContain('11,22 €');
+    input('taxAdults').value = '3';
+    input('taxAdults').dispatchEvent(new Event('input'));
+    input('taxReceived').click();
+    await settle();
+    expect(tax().querySelector('[data-testid="tax-due"]')!.textContent).toContain('16,83 €');
+    expect(input('taxAmount').value).toBe('16,83');
+    tax().querySelector<HTMLButtonElement>('button[type="submit"]')!.click();
+    await settle();
+    const request = http.expectOne('/api/admin/tourist-tax/stays/direct/1');
+    expect(request.request.body).toMatchObject({
+      guests: { adults: 3, children: 1, exempt_adults: 0 },
+      no_stay: false,
+      receipt: { amount: 1_683, method: 'especes' },
+    });
+    request.flush(null, { status: 204, statusText: 'No Content' });
+    await settle();
+    http.expectOne('/api/admin/tourist-tax/stays/direct/1').flush({
+      ...TAX_STAY,
+      due: 1_683,
+      missing: 0,
+      receipt: { amount: 1_683, method: 'especes', on: '2027-07-10' },
+      state: 'received',
+    });
+    await settle();
+    await detailLoaded(DETAIL);
+    expect(tax().querySelector('[data-testid="tax-state"]')!.textContent).toContain('reçue');
   });
 
   it('F008-S04 grants more time to pay the balance', async () => {

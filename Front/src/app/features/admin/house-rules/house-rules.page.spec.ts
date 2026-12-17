@@ -18,7 +18,6 @@ const SEED: HouseRules = {
   departure_weekdays: [1, 2, 3, 4, 5, 6, 7],
   deposit: { mode: 'percentage', percent: 50 },
   balance_days: 30,
-  tourist_tax: { per_adult_night: 0, additional_bp: 0, exempt_under: 18 },
   horizon: { months: 24, until: null },
   arrival_from: 960,
   departure_before: 600,
@@ -96,12 +95,9 @@ describe('F004 house rules page', () => {
 
   it('F004-S09 shows the seeded rules and saves the changes', async () => {
     expect(field('capacity').value).toBe('5');
-    expect(field('taxPerNight').value).toBe('0');
     expect(button('Valider').disabled).toBe(true);
 
     await type('capacity', '6');
-    await type('taxPerNight', '1,70');
-    await type('taxAdditional', '10');
     day('arrivals', 'mercredi').click();
     await settle();
     expect(page().querySelector('[data-testid="unsaved"]')).not.toBeNull();
@@ -114,7 +110,6 @@ describe('F004 house rules page', () => {
       ...SEED,
       capacity: 6,
       arrival_weekdays: [1, 2, 4, 5, 6, 7],
-      tourist_tax: { per_adult_night: 170, additional_bp: 1000, exempt_under: 18 },
     });
     request.flush(null, { status: 204, statusText: 'No Content' });
     await settle();

@@ -110,6 +110,7 @@ const LABELS: Record<
                 @if (q.tourist_tax > 0) {
                   <dt class="text-muted-foreground">{{ t.tax }}</dt>
                   <dd class="text-right text-muted-foreground">{{ eur(q.tourist_tax) }}</dd>
+                  <dd class="col-span-2 text-xs text-muted-foreground">{{ t.taxNote }}</dd>
                 }
               </dl>
             } @else if (quoteErrors().length > 0) {

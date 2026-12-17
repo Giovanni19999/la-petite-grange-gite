@@ -17,7 +17,6 @@ export interface HouseRules {
   departure_weekdays: number[];
   deposit: Deposit;
   balance_days: number;
-  tourist_tax: { per_adult_night: number; additional_bp: number; exempt_under: number };
   horizon: { months: number; until: IsoDate | null };
   arrival_from: number;
   departure_before: number;

@@ -47,7 +47,7 @@ const TEXT = {
     deposit: 'Acompte à la réservation',
     balance: (date: string) => `Solde à régler avant le ${date}`,
     allAtBooking: 'La totalité est due à la réservation.',
-    tax: 'Taxe de séjour, à régler sur place',
+    tax: 'Taxe de séjour, à régler à l’arrivée',
     minimum: (n: number) => `${n} nuits minimum`,
     refused: 'Ces dates ne sont pas réservables :',
     error: 'Le devis n’a pas pu être calculé, réessayez plus tard.',

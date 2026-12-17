@@ -8,12 +8,7 @@ import { firstValueFrom } from 'rxjs';
 import { Choice, ChoiceGroup } from '../../../shared/choice/choice-group';
 import { AdminPagesApi } from '../pages/data-access/admin-pages.api';
 import { AdminPageSummary, ApiErrorBody } from '../pages/data-access/admin-pages.models';
-import {
-  formatEuros,
-  formatPercent,
-  parseEuros,
-  parsePercent,
-} from '../prices/data-access/price-math';
+import { formatEuros, parseEuros } from '../prices/data-access/price-math';
 import { HouseRules, HouseRulesApi, RuleChangeEntry } from './data-access/house-rules.api';
 import { PaymentInfoSection } from './ui/payment-info-section';
 
@@ -27,9 +22,6 @@ interface RulesDraft {
   depositPercent: string;
   depositAmount: string;
   balanceDays: string;
-  taxPerNight: string;
-  taxAdditional: string;
-  exemptUnder: string;
   horizonMonths: string;
   horizonUntil: string;
   arrivalFrom: number;
@@ -82,9 +74,6 @@ function draftOf(rules: HouseRules): RulesDraft {
     depositPercent: rules.deposit.mode === 'percentage' ? String(rules.deposit.percent) : '50',
     depositAmount: rules.deposit.mode === 'fixed' ? formatEuros(rules.deposit.amount) : '',
     balanceDays: String(rules.balance_days),
-    taxPerNight: formatEuros(rules.tourist_tax.per_adult_night),
-    taxAdditional: formatPercent(rules.tourist_tax.additional_bp),
-    exemptUnder: String(rules.tourist_tax.exempt_under),
     horizonMonths: String(rules.horizon.months),
     horizonUntil: rules.horizon.until ?? '',
     arrivalFrom: rules.arrival_from,
@@ -408,48 +397,10 @@ function whole(text: string): number | null {
             </div>
           </fieldset>
 
-          <fieldset class="flex flex-col gap-3 rounded-lg border p-4">
-            <legend class="px-1 font-semibold">Taxe de séjour (payée sur place)</legend>
-            <label class="flex flex-col gap-1 text-sm">
-              Par adulte et par nuit (tarif voté par la commune)
-              <span class="flex items-center gap-1">
-                <input
-                  #tax
-                  class="h-9 w-24 rounded-md border border-input px-2 text-right"
-                  inputmode="decimal"
-                  name="taxPerNight"
-                  [value]="d.taxPerNight"
-                  (input)="patch({ taxPerNight: tax.value })"
-                />
-                €
-              </span>
-            </label>
-            <label class="flex flex-col gap-1 text-sm">
-              Taxe additionnelle (départementale)
-              <span class="flex items-center gap-1">
-                <input
-                  #additional
-                  class="h-9 w-24 rounded-md border border-input px-2 text-right"
-                  inputmode="decimal"
-                  name="taxAdditional"
-                  [value]="d.taxAdditional"
-                  (input)="patch({ taxAdditional: additional.value })"
-                />
-                %
-              </span>
-            </label>
-            <label class="flex flex-col gap-1 text-sm">
-              Exonérés en dessous de (âge)
-              <input
-                #exempt
-                class="h-9 w-24 rounded-md border border-input px-2 text-right"
-                inputmode="numeric"
-                name="exemptUnder"
-                [value]="d.exemptUnder"
-                (input)="patch({ exemptUnder: exempt.value })"
-              />
-            </label>
-          </fieldset>
+          <p class="rounded-lg border p-4 text-sm">
+            La taxe de séjour a son propre écran :
+            <a routerLink="/admin/taxe-de-sejour" class="underline">tarifs et récapitulatif</a>.
+          </p>
 
           <fieldset class="flex flex-col gap-3 rounded-lg border p-4">
             <legend class="px-1 font-semibold">Conditions de location</legend>
@@ -678,15 +629,6 @@ export function rulesFrom(draft: RulesDraft): { rules: HouseRules | null; errors
       ? need(parseEuros(draft.depositAmount), 'Acompte : un montant en euros.')
       : 0;
   const balanceDays = need(whole(draft.balanceDays), 'Solde : un nombre entier de jours.');
-  const taxPerNight = need(
-    parseEuros(draft.taxPerNight || '0'),
-    'Taxe de séjour : un montant en euros, par exemple 1,70.',
-  );
-  const additional = need(
-    parsePercent(draft.taxAdditional || '0'),
-    'Taxe additionnelle : un pourcentage entre 0 et 100.',
-  );
-  const exemptUnder = need(whole(draft.exemptUnder), "Âge d'exonération : un nombre entier.");
   const months = need(whole(draft.horizonMonths), 'Réservable : un nombre entier de mois.');
   const alertDays = need(whole(draft.alertDays), "Alerte d'acompte : un nombre entier de jours.");
   const reminderDays = need(
@@ -723,11 +665,6 @@ export function rulesFrom(draft: RulesDraft): { rules: HouseRules | null; errors
           ? { mode: 'percentage', percent }
           : { mode: 'fixed', amount },
       balance_days: balanceDays,
-      tourist_tax: {
-        per_adult_night: taxPerNight,
-        additional_bp: additional,
-        exempt_under: exemptUnder,
-      },
       horizon: { months, until: draft.horizonUntil || null },
       arrival_from: draft.arrivalFrom,
       departure_before: draft.departureBefore,
