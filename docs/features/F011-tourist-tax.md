@@ -1,7 +1,7 @@
 ---
 id: F011
 title: "Tourist tax (3-star rate) paid on arrival"
-status: frozen
+status: implemented
 version: 2
 adr: [ADR-0010, ADR-0020, ADR-0022, ADR-0025]
 ---
@@ -37,6 +37,7 @@ so that I declare the right amount without calculations.
 * State of the tax: **à compléter** (platform stay without guests), **attendue** (arrival to come), **non reçue** (arrival reached and something is still missing), **reçue**, **collectée par** the platform, **pas de taxe** (nothing due), **pas de séjour**.
 * Nothing is asked on arrival for a platform that collects the tax, and no receipt can be recorded.
 * On the booking screen the owners see the state and record the tax received.
+* A platform stay with exactly the dates of a direct booking, of a blocked period or of a stay read before from another platform is an echo of the site's own calendar (F014): it is not listed.
 * A platform stay that ended is kept even when the platform drops it from its feed.
 
 ### Town-hall summary
@@ -112,7 +113,15 @@ Feature: Tourist tax
 
 | Scenario | Test |
 |---|---|
-| F011-S01 → S09 | to be filled in when implemented |
+| F011-S01 | `Back/src/domain/tourist_tax_tests.rs`, `Back/tests/quote.rs::f004_s03_*`, `Back/tests/tourist_tax.rs::f011_s02_s07_*` |
+| F011-S02 | `Back/tests/tourist_tax.rs::f011_s02_s07_*`, `Front/src/app/features/admin/bookings/bookings.page.spec.ts`, `Front/src/app/features/public/booking/booking.page.spec.ts` |
+| F011-S03 | `Back/src/domain/tourist_tax_tests.rs`, `Back/tests/tourist_tax.rs::f011_s03_s05_s08_*`, `Front/src/app/features/admin/tourist-tax/tourist-tax.page.spec.ts` |
+| F011-S04 | `Back/src/domain/tourist_tax_tests.rs`, `Back/tests/tourist_tax.rs::f011_s04_*`, `Front/src/app/features/admin/tourist-tax/tourist-tax.page.spec.ts` |
+| F011-S05 | `Back/src/application/tourist_tax.rs::f011_s05_*`, `Back/tests/tourist_tax.rs::f011_s03_s05_s08_*`, `Front/src/app/features/admin/tourist-tax/tourist-tax.page.spec.ts` |
+| F011-S06 | `Back/src/domain/tourist_tax_tests.rs`, `Back/tests/tourist_tax.rs::f011_s06_*`, `Front/src/app/features/admin/tourist-tax/tourist-tax.page.spec.ts`, `Front/src/app/features/admin/dashboard/dashboard.page.spec.ts` |
+| F011-S07 | `Back/src/domain/tourist_tax_tests.rs`, `Back/tests/tourist_tax.rs::f011_s02_s07_*`, `Front/src/app/features/admin/bookings/bookings.page.spec.ts` |
+| F011-S08 | `Back/tests/tourist_tax.rs::f011_s03_s05_s08_*`, `Front/src/app/features/admin/tourist-tax/tourist-tax.page.spec.ts` |
+| F011-S09 | `Back/tests/ical.rs::f011_s09_*` |
 
 ## Changelog
 

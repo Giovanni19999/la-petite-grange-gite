@@ -124,3 +124,4 @@ Feature: Availability calendar
 
 * v1 (2026-11-20): first version (draft).
 * v2 (2026-11-21): frozen with the owners' choices: "Règles du gîte" screen now (capacity, minimum delay, weekdays, deposit, balance, tourist tax amount), tourist tax amount in the quote (editable by the owners), "Réserver" leads to the direct booking (F007) and is hidden until then, "Disponibilités" page block, no cache; scenarios S09 and S10.
+* 2026-12-17: the tourist tax leaves the house rules: dated rates on their own screen (F011, ADR-0025).

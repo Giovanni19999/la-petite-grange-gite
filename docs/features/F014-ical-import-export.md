@@ -108,3 +108,4 @@ Feature: iCal import / export
 
 * v1 (2026-11-20): first version (draft).
 * v2 (2026-12-03): frozen: one import URL and one secret export URL per platform on a "Calendriers iCal" screen, imported stays kept by UID with dates only, conflicts alerted once by email and SMS with echoes of the site's own export ignored, feeds read again before each direct booking without blocking it when a platform cannot be read (owners told), ADR-0022.
+* 2026-12-17: an imported stay that ended is kept when the platform drops it from its feed (F011, ADR-0025).
