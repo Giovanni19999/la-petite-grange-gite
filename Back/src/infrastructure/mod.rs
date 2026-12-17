@@ -23,3 +23,4 @@ pub mod sms;
 pub mod smtp;
 pub mod stripe;
 pub mod templates;
+pub mod tourist_tax;

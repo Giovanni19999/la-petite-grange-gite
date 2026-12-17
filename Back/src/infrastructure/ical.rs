@@ -11,7 +11,7 @@ use time::{Date, OffsetDateTime, PrimitiveDateTime, UtcOffset};
 use crate::application::calendar::CottageId;
 use crate::application::health::BoxFuture;
 use crate::application::ical::{Feed, FeedFetcher, IcalRepository, IcalSettings, ImportedStay};
-use crate::domain::calendar::DateRange;
+use crate::domain::calendar::{DateRange, paris_date};
 use crate::domain::ical::{ExportEvent, FeedError, FeedEvent, MAX_FEED_BYTES};
 use crate::domain::messaging::OutgoingMessage;
 use crate::infrastructure::messaging::{Origin, insert_message};
@@ -157,6 +157,7 @@ impl IcalRepository for MariaDbIcal {
         &'a self,
         channel_id: u64,
         url: Option<&'a str>,
+        today: Date,
     ) -> BoxFuture<'a, anyhow::Result<()>> {
         Box::pin(async move {
             // A new address starts afresh: no failure, read at the next round.
@@ -170,8 +171,10 @@ impl IcalRepository for MariaDbIcal {
             .await
             .context("cannot save the iCal address")?;
             if url.is_none() {
-                sqlx::query("DELETE FROM imported_stays WHERE channel_id = ?")
+                // The ended stays are kept for the tourist tax (F011, ADR-0025).
+                sqlx::query("DELETE FROM imported_stays WHERE channel_id = ? AND end_date > ?")
                     .bind(channel_id)
+                    .bind(today)
                     .execute(&self.pool)
                     .await
                     .context("cannot remove the imported stays")?;
@@ -236,12 +239,17 @@ impl IcalRepository for MariaDbIcal {
                 .iter()
                 .filter(|uid| !events.iter().any(|event| &event.uid == *uid))
             {
-                sqlx::query("DELETE FROM imported_stays WHERE channel_id = ? AND uid = ?")
-                    .bind(channel_id)
-                    .bind(uid)
-                    .execute(&mut *tx)
-                    .await
-                    .context("cannot remove an imported stay")?;
+                // The ended stays are kept for the tourist tax (F011, ADR-0025).
+                sqlx::query(
+                    "DELETE FROM imported_stays WHERE channel_id = ? AND uid = ? \
+                     AND end_date > ?",
+                )
+                .bind(channel_id)
+                .bind(uid)
+                .bind(paris_date(now))
+                .execute(&mut *tx)
+                .await
+                .context("cannot remove an imported stay")?;
             }
             for event in events {
                 // New dates may make a new conflict: the alert can be sent again.

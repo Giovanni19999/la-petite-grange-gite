@@ -27,6 +27,7 @@ use crate::domain::messaging::Content;
 use crate::domain::page::{Lang, Localized};
 use crate::domain::payment::{PaymentChoice, PaymentTerms};
 use crate::domain::quote::StayRequest;
+use crate::domain::tourist_tax::TaxMethod;
 use crate::http::auth::{AdminUser, ClientIp};
 use crate::http::error::ApiError;
 
@@ -306,6 +307,7 @@ pub struct AmountsResponse {
     balance: u64,
     /// `null` when everything was due at booking.
     balance_due: Option<Date>,
+    /// At the rates in force during the stay, paid on arrival (F011).
     tourist_tax: u64,
     paid: u64,
 }
@@ -334,7 +336,7 @@ fn amounts(booking: &Booking, lang: Lang) -> AmountsResponse {
         deposit: conditions.deposit,
         balance: conditions.balance,
         balance_due: booking.balance_due,
-        tourist_tax: conditions.tourist_tax,
+        tourist_tax: booking.tourist_tax,
         paid: booking.paid_total,
     }
 }
@@ -356,6 +358,9 @@ pub struct TrackResponse {
     departure_before: u16,
     pets_allowed: bool,
     amounts: AmountsResponse,
+    /// How the tourist tax can be paid on arrival, and whether it was (F011).
+    tourist_tax_methods: Vec<TaxMethod>,
+    tourist_tax_received: bool,
     /// Payment instructions copied on the booking, sanitised HTML.
     instructions: String,
     /// Cancellation policy of the booking, in its language (F010).
@@ -373,6 +378,7 @@ async fn track(
     Path(token): Path<String>,
 ) -> Result<Json<TrackResponse>, ApiError> {
     let (booking, changeable) = state.bookings.track(&token).await?;
+    let tax = state.tourist_tax.on_arrival(booking.id).await?;
     let lang = booking.lang;
     let rules = &booking.conditions.rules;
     Ok(Json(TrackResponse {
@@ -391,6 +397,8 @@ async fn track(
         departure_before: rules.departure_before,
         pets_allowed: rules.pets_allowed,
         amounts: amounts(&booking, lang),
+        tourist_tax_methods: tax.methods,
+        tourist_tax_received: tax.received,
         instructions: booking.conditions.payment_instructions.get(lang).to_owned(),
         cancellation_policy: cancellation_text(rules, booking.arrival, lang),
         payable_online: state.bookings.due_now(&booking),

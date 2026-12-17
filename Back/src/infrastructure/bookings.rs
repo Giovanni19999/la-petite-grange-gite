@@ -46,7 +46,7 @@ macro_rules! booking_query {
         concat!(
             "SELECT id, reference, token, status, payment_mode, lang, arrival, departure, \
              adults, children, first_name, last_name, email, phone, street, postcode, town, \
-             country, arrival_time, message, conditions, paid_total, created_at, \
+             country, arrival_time, message, conditions, tourist_tax, paid_total, created_at, \
              cancelled_at, cancel_reason, deposit_alert_sent_at, balance_due, \
              balance_reminded_on, balance_late_alert_sent_at, cancelled_by, refund_due, \
              refunded_total, hold_until, transfer_due, transfer_reminded_at, \
@@ -93,6 +93,7 @@ pub(crate) struct BookingRow {
     arrival_time: u16,
     message: String,
     conditions: String,
+    tourist_tax: u64,
     paid_total: u64,
     created_at: PrimitiveDateTime,
     cancelled_at: Option<PrimitiveDateTime>,
@@ -140,6 +141,7 @@ impl TryFrom<BookingRow> for Booking {
             message: row.message,
             conditions: serde_json::from_str(&row.conditions)
                 .context("invalid booking conditions stored")?,
+            tourist_tax: row.tourist_tax,
             paid_total: row.paid_total,
             created_at: row.created_at.assume_utc(),
             cancelled_at: row.cancelled_at.map(PrimitiveDateTime::assume_utc),
@@ -219,9 +221,9 @@ async fn insert_booking<'e>(
          token, status, payment_mode, lang, arrival, departure, adults, children, \
          first_name, last_name, email, phone, street, postcode, town, country, \
          arrival_time, message, conditions, stay_total, deposit, balance_due, \
-         paid_total, created_at, hold_until, transfer_due) \
+         paid_total, created_at, hold_until, transfer_due, tourist_tax) \
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, \
-         ?, ?, ?, 0, ?, ?, ?)",
+         ?, ?, ?, 0, ?, ?, ?, ?)",
     )
     .bind(booking.cottage.0)
     .bind(reference)
@@ -252,6 +254,7 @@ async fn insert_booking<'e>(
     .bind(to_db(booking.created_at))
     .bind(booking.hold_until.map(to_db))
     .bind(booking.transfer_due)
+    .bind(conditions.tourist_tax)
     .execute(executor)
     .await
     .context("cannot store the booking")?;
@@ -308,6 +311,7 @@ fn created_booking(booking: &NewBooking, id: u64, reference: String) -> Booking 
         arrival_time: booking.arrival_time,
         message: booking.message.clone(),
         conditions: booking.conditions.clone(),
+        tourist_tax: booking.conditions.tourist_tax,
         paid_total: 0,
         created_at: booking.created_at,
         cancelled_at: None,

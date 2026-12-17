@@ -64,6 +64,9 @@ pub struct Booking {
     pub arrival_time: u16,
     pub message: String,
     pub conditions: Conditions,
+    /// Tourist tax at the rates in force during the stay, for the guests who came (F011); the
+    /// conditions keep the amount announced at booking.
+    pub tourist_tax: u64,
     pub paid_total: u64,
     pub created_at: OffsetDateTime,
     pub cancelled_at: Option<OffsetDateTime>,
@@ -953,7 +956,7 @@ impl BookingService {
                     None => at_booking.to_owned(),
                 },
             ),
-            ("montants.taxe_sejour", money(conditions.tourist_tax)),
+            ("montants.taxe_sejour", money(booking.tourist_tax)),
             (
                 "montants.reste_a_payer",
                 money(conditions.stay_total.saturating_sub(booking.paid_total)),

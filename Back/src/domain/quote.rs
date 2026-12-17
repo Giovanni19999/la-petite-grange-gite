@@ -5,6 +5,7 @@ use time::Date;
 
 use crate::domain::house_rules::{HouseRules, Weekdays, earliest_arrival};
 use crate::domain::offers::{Promotion, StayOption, best_promotion};
+use crate::domain::tourist_tax::TaxRates;
 
 /// What the visitor asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -106,6 +107,8 @@ pub struct QuoteContext<'a> {
     pub promotions: &'a [Promotion],
     /// Options of the site with their id, in display order (F026).
     pub options: &'a [(u64, StayOption)],
+    /// Dated rates of the tourist tax (F011).
+    pub tax_rates: &'a TaxRates,
 }
 
 /// Guests, minimum delay and weekdays of the house rules.
@@ -227,7 +230,9 @@ pub fn quote(request: &StayRequest, context: QuoteContext<'_>) -> Result<Quote, 
         deposit,
         balance: stay_total - deposit,
         balance_due,
-        tourist_tax: rules.tourist_tax.of(request.adults, nights),
+        tourist_tax: context
+            .tax_rates
+            .of_stay(request.adults, request.arrival, request.departure),
     })
 }
 
@@ -238,9 +243,10 @@ mod tests {
 
     use super::*;
     use crate::domain::calendar::BookingHorizon;
-    use crate::domain::house_rules::{Deposit, TouristTax};
+    use crate::domain::house_rules::Deposit;
     use crate::domain::offers::{Discount, NightBounds, OptionUnit};
     use crate::domain::page::Localized;
+    use crate::domain::tourist_tax::TaxRate;
 
     const TODAY: Date = date!(2027 - 03 - 01);
 
@@ -252,11 +258,6 @@ mod tests {
             departure_weekdays: Weekdays::ALL,
             deposit: Deposit::Percentage { percent: 50 },
             balance_days: 30,
-            tourist_tax: TouristTax {
-                per_adult_night: 170,
-                additional_bp: 1000,
-                exempt_under: 18,
-            },
             horizon: BookingHorizon {
                 months: 24,
                 until: None,
@@ -276,6 +277,15 @@ mod tests {
             last_minute_transfer: true,
             transfer_days: 3,
         }
+    }
+
+    /// 1.70 € per adult and night, 10 % additional tax.
+    fn tax_rates() -> TaxRates {
+        TaxRates(vec![TaxRate {
+            valid_from: date!(2027 - 01 - 01),
+            per_adult_night: 170,
+            additional_bp: 1_000,
+        }])
     }
 
     /// Free nights at 100 € from 1 March to 31 May 2027, minimum 2 nights.
@@ -316,6 +326,7 @@ mod tests {
                 cleaning_fee: 6_000,
                 promotions: &[],
                 options: &[],
+                tax_rates: &tax_rates(),
             },
         )
     }
@@ -513,6 +524,7 @@ mod tests {
         let options = [(4, linen())];
         let rules = rules();
         let nights = offers();
+        let rates = tax_rates();
         let context = QuoteContext {
             today: TODAY,
             rules: &rules,
@@ -520,6 +532,7 @@ mod tests {
             cleaning_fee: 6_000,
             promotions: std::slice::from_ref(&week),
             options: &options,
+            tax_rates: &rates,
         };
         let request = StayRequest {
             arrival: date!(2027 - 05 - 01),

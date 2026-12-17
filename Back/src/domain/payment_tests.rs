@@ -2,7 +2,7 @@ use time::macros::{date, datetime};
 
 use super::*;
 use crate::domain::calendar::BookingHorizon;
-use crate::domain::house_rules::{Deposit, TouristTax, Weekdays};
+use crate::domain::house_rules::{Deposit, Weekdays};
 
 const TODAY: Date = date!(2027 - 07 - 01);
 
@@ -14,11 +14,6 @@ fn rules() -> HouseRules {
         departure_weekdays: Weekdays::ALL,
         deposit: Deposit::Percentage { percent: 50 },
         balance_days: 30,
-        tourist_tax: TouristTax {
-            per_adult_night: 0,
-            additional_bp: 0,
-            exempt_under: 18,
-        },
         horizon: BookingHorizon {
             months: 24,
             until: None,
