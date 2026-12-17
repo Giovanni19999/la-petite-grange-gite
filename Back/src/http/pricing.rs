@@ -87,6 +87,7 @@ async fn book(_user: AdminUser, State(state): State<AppState>) -> Result<Json<Va
             json!({
                 "code": channel.code,
                 "name": channel.name,
+                "status": channel.status,
                 "commission_bp": channel.rates.commission_bp,
                 "payment_fees_bp": channel.rates.payment_fees_bp,
                 "vat_on_commission": channel.rates.vat_on_commission,

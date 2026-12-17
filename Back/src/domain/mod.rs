@@ -7,6 +7,7 @@
 pub mod auth;
 pub mod booking;
 pub mod calendar;
+pub mod channel_sync;
 pub mod contact;
 pub mod house_rules;
 pub mod ical;

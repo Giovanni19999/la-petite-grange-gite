@@ -15,6 +15,7 @@ use crate::application::health::BoxFuture;
 use crate::application::messaging::MessagingService;
 use crate::domain::booking::date_text;
 use crate::domain::calendar::{DateRange, paris_date};
+use crate::domain::channel_sync::PlatformStatus;
 use crate::domain::ical::{
     ExportEvent, FeedError, FeedEvent, is_conflict, parse_feed, write_export,
 };
@@ -64,6 +65,10 @@ pub struct Feed {
     /// Channel code of F006 (`airbnb`, `booking`…).
     pub code: String,
     pub name: String,
+    pub status: PlatformStatus,
+    /// Fed by the channel manager (F013), unless `fallback`: it does not answer.
+    pub linked: bool,
+    pub fallback: bool,
     pub import_url: Option<String>,
     /// `None` until the API creates it.
     pub export_token: Option<String>,
@@ -75,6 +80,14 @@ pub struct Feed {
     pub failure_alert_sent_at: Option<OffsetDateTime>,
 }
 
+impl Feed {
+    /// Whether the channel manager feeds the platform for now: its iCal link is not read.
+    #[must_use]
+    pub fn managed(&self) -> bool {
+        self.linked && !self.fallback
+    }
+}
+
 /// A stay read from a platform.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImportedStay {
@@ -83,6 +96,8 @@ pub struct ImportedStay {
     pub platform: String,
     pub start: Date,
     pub end: Date,
+    /// Read from the channel manager (F013): a real booking, never an echo of the site's dates.
+    pub certain: bool,
     pub first_seen_at: OffsetDateTime,
     pub conflict_alert_sent_at: Option<OffsetDateTime>,
 }
@@ -93,6 +108,15 @@ impl ImportedStay {
         DateRange {
             start: self.start,
             end: Some(self.end),
+        }
+    }
+
+    /// Whether it is a double booking with one of `others`.
+    fn conflicts(&self, others: &[DateRange]) -> bool {
+        if self.certain {
+            others.iter().any(|other| other.overlaps(&self.range()))
+        } else {
+            is_conflict(&self.range(), others)
         }
     }
 }
@@ -122,7 +146,8 @@ pub trait IcalRepository: Send + Sync {
     ) -> BoxFuture<'a, anyhow::Result<()>>;
     fn feed_by_token<'a>(&'a self, token: &'a str) -> BoxFuture<'a, anyhow::Result<Option<Feed>>>;
     /// Stores the stays of a successful read: new UIDs added, known ones updated, missing ones
-    /// removed unless they ended (F011); the feed marked read; in one transaction.
+    /// removed unless they ended (F011); the feed marked read; in one transaction. The stays of
+    /// the channel manager (F013) stay as they are, and are not added a second time.
     fn replace_stays<'a>(
         &'a self,
         cottage: CottageId,
@@ -151,7 +176,8 @@ pub trait IcalRepository: Send + Sync {
         from: Date,
     ) -> BoxFuture<'_, anyhow::Result<Vec<ImportedStay>>>;
     /// Ranges sharing a night with `stay`: direct bookings blocking the dates, blocked periods
-    /// (open-ended ones end at `until`), stays of the other platforms.
+    /// (open-ended ones end at `until`), stays of the other platforms. For a certain stay, the
+    /// periods and stays with exactly its dates are copies of it and are left out.
     fn overlapping<'a>(
         &'a self,
         cottage: CottageId,
@@ -318,7 +344,7 @@ impl IcalService {
                 .repository
                 .overlapping(cottage.id, &stay, until)
                 .await?;
-            let conflict = is_conflict(&stay.range(), &others);
+            let conflict = stay.conflicts(&others);
             stays.push((stay, conflict));
         }
         Ok(IcalScreen {
@@ -396,14 +422,23 @@ impl IcalService {
         let now = self.clock.now();
         let today = paris_date(now);
         let horizon = cottage.horizon.first_closed_night(today);
-        let mut events = self
-            .repository
-            .export_events(cottage.id, feed.channel_id, today, horizon)
-            .await?;
+        // Nothing is sold any more on a stopped platform (F013).
+        let closed_from = if feed.status == PlatformStatus::Active {
+            horizon
+        } else {
+            today
+        };
+        let mut events = if closed_from > today {
+            self.repository
+                .export_events(cottage.id, feed.channel_id, today, horizon)
+                .await?
+        } else {
+            Vec::new()
+        };
         // Beyond the booking horizon nothing can be booked: one closed year after it.
         events.push(ExportEvent {
             uid: "horizon@la-petite-grange".to_owned(),
-            start: horizon,
+            start: closed_from,
             end: horizon + Duration::days(366),
         });
         Ok(Some(write_export(&events, now, &cottage.name)))
@@ -415,7 +450,7 @@ impl IcalService {
     ///
     /// Infrastructure errors (a failed read is a result, not an error).
     pub async fn sync_now(&self) -> anyhow::Result<Vec<ReadResult>> {
-        self.read_feeds(READ_TIMEOUT, |_| true).await
+        self.read_feeds(READ_TIMEOUT, |feed| !feed.managed()).await
     }
 
     /// One round of the background task: reads the feeds whose interval has passed.
@@ -429,26 +464,45 @@ impl IcalService {
         let interval = Duration::minutes(i64::from(settings.poll_minutes));
         let results = self
             .read_feeds(READ_TIMEOUT, |feed| {
-                feed.last_attempt_at.is_none_or(|at| at + interval <= now)
+                !feed.managed() && feed.last_attempt_at.is_none_or(|at| at + interval <= now)
             })
             .await?;
         Ok(results.len())
     }
 
     /// Reads every feed just before a direct booking (F007); returns the platforms that could
-    /// not be read (the booking goes on with their last read).
-    pub async fn refresh_before_booking(&self) -> Vec<String> {
-        match self.read_feeds(BOOKING_TIMEOUT, |_| true).await {
-            Ok(results) => results
-                .into_iter()
-                .filter(|result| result.outcome.is_err())
-                .map(|result| result.platform)
-                .collect(),
+    /// not be read (the booking goes on with their last read). `with_linked`: the platforms
+    /// linked to the channel manager too, because it does not answer (F013).
+    pub async fn refresh_before_booking(&self, with_linked: bool) -> Vec<String> {
+        match self.read_for_booking(with_linked).await {
+            Ok(unread) => unread,
             Err(error) => {
                 tracing::error!(%error, "cannot read the iCal feeds before a booking");
                 Vec::new()
             }
         }
+    }
+
+    async fn read_for_booking(&self, with_linked: bool) -> anyhow::Result<Vec<String>> {
+        // A linked platform without link cannot be read any other way.
+        let mut unread: Vec<String> = if with_linked {
+            self.feeds()
+                .await?
+                .into_iter()
+                .filter(|feed| feed.linked && feed.import_url.is_none())
+                .map(|feed| feed.name)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        unread.extend(
+            self.read_feeds(BOOKING_TIMEOUT, |feed| with_linked || !feed.linked)
+                .await?
+                .into_iter()
+                .filter(|result| result.outcome.is_err())
+                .map(|result| result.platform),
+        );
+        Ok(unread)
     }
 
     async fn read_feeds(
@@ -462,7 +516,7 @@ impl IcalService {
             let Some(url) = feed.import_url.clone() else {
                 continue;
             };
-            if !due(&feed) {
+            if feed.status == PlatformStatus::Inactive || !due(&feed) {
                 continue;
             }
             let outcome = self.read(cottage.id, &feed, &url, timeout).await?;
@@ -559,7 +613,11 @@ impl IcalService {
     }
 
     /// Alerts the owners once for every stay that is a double booking.
-    async fn alert_conflicts(&self, cottage_id: CottageId) -> anyhow::Result<()> {
+    ///
+    /// # Errors
+    ///
+    /// Infrastructure errors.
+    pub async fn alert_conflicts(&self, cottage_id: CottageId) -> anyhow::Result<()> {
         let cottage = self.cottages.default_cottage().await?;
         let now = self.clock.now();
         let today = paris_date(now);
@@ -573,7 +631,7 @@ impl IcalService {
                 .repository
                 .overlapping(cottage_id, &stay, until)
                 .await?;
-            if !is_conflict(&stay.range(), &others) {
+            if !stay.conflicts(&others) {
                 continue;
             }
             if settings.is_none() {

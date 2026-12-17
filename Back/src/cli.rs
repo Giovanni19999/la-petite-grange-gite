@@ -8,6 +8,7 @@ use std::io::BufRead;
 use clap::{Parser, Subcommand};
 
 use crate::application::admin_accounts::{AdminAccounts, CreateAdminError};
+use crate::config::Secret;
 use crate::domain::auth::Password;
 
 /// REST API of the La Petite Grange website.
@@ -32,6 +33,8 @@ pub enum Command {
         #[arg(long)]
         password_stdin: bool,
     },
+    /// Exchange an invite code made in Beds24 for the refresh token to put in the environment.
+    Beds24Token,
 }
 
 /// Where the new password comes from.
@@ -89,6 +92,24 @@ pub async fn run_create_admin(
     };
     let message = create_admin(accounts, email, source).await?;
     println!("{message}");
+    Ok(())
+}
+
+/// Runs `beds24-token`: asks for the invite code (hidden) and prints the refresh token, to
+/// keep as a secret (F013).
+///
+/// # Errors
+///
+/// Code refused or already used, Beds24 unreachable.
+#[allow(clippy::print_stdout)] // the command-line adapter talks to the operator on stdout
+pub async fn run_beds24_token<F>(exchange: impl FnOnce(Secret) -> F) -> anyhow::Result<()>
+where
+    F: Future<Output = anyhow::Result<Secret>>,
+{
+    let code = rpassword::prompt_password("Code d'invitation Beds24 : ")?;
+    let token = exchange(Secret::new(code.trim())).await?;
+    println!("À garder secret, dans le fichier .env :");
+    println!("BEDS24_REFRESH_TOKEN={}", token.expose());
     Ok(())
 }
 

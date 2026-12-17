@@ -389,7 +389,7 @@ impl BookingService {
     fn check_platforms_later(&self, booking: Booking, settings: MessagingSettings) {
         let service = self.clone();
         tokio::spawn(async move {
-            let unchecked = service.services.ical.refresh_before_booking().await;
+            let unchecked = service.services.channels.refresh_before_booking().await;
             service
                 .tell_unchecked(&booking, &unchecked, &settings)
                 .await;

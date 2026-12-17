@@ -15,6 +15,7 @@ use crate::application::auth::Clock;
 use crate::application::calendar::{CottageId, CottageRepository};
 use crate::application::health::BoxFuture;
 use crate::domain::auth::UserId;
+use crate::domain::channel_sync::PlatformStatus;
 use crate::domain::pricing::{
     ChannelPrice, ChannelRates, MIN_NIGHTS, PricingError, RangeInput, Ranged, cut_ranges,
     next_year, night_price, typical_stay,
@@ -28,6 +29,8 @@ pub type ChannelCode = String;
 pub struct Channel {
     pub code: ChannelCode,
     pub name: String,
+    /// Its prices are hidden once stopped (F013).
+    pub status: PlatformStatus,
     #[serde(flatten)]
     pub rates: ChannelRates,
 }
@@ -226,7 +229,10 @@ impl PricingService {
     pub fn incomplete_channels(book: &PriceBook) -> Vec<ChannelCode> {
         book.channels
             .iter()
-            .filter(|channel| !book.defaults.contains_key(&channel.code))
+            .filter(|channel| {
+                channel.status == PlatformStatus::Active
+                    && !book.defaults.contains_key(&channel.code)
+            })
             .map(|channel| channel.code.clone())
             .collect()
     }
@@ -561,36 +567,7 @@ impl PricingService {
             )));
         }
         let (_, book) = self.load().await?;
-        let mut nights = Vec::new();
-        let mut night = from;
-        while night < to {
-            let range = book
-                .ranges
-                .iter()
-                .find(|range| range.range.range().contains_night(night));
-            nights.push(NightPrices {
-                date: night,
-                min_nights: range.map_or(book.settings.default_min_nights, |range| {
-                    range.range.min_nights
-                }),
-                prices: book
-                    .channels
-                    .iter()
-                    .map(|channel| {
-                        let price = night_price(
-                            range.and_then(|range| range.prices.get(&channel.code).copied()),
-                            book.defaults.get(&channel.code).copied(),
-                        );
-                        (channel.code.clone(), price)
-                    })
-                    .collect(),
-            });
-            match night.next_day() {
-                Some(next) => night = next,
-                None => break,
-            }
-        }
-        Ok(nights)
+        Ok(night_prices(&book, from, to))
     }
 
     /// Latest changes first.
@@ -602,6 +579,41 @@ impl PricingService {
         let cottage = self.cottages.default_cottage().await?.id;
         self.prices.history(cottage, limit).await
     }
+}
+
+/// Prices and minimum stay of every night from `from` (included) to `to` (excluded).
+#[must_use]
+pub fn night_prices(book: &PriceBook, from: Date, to: Date) -> Vec<NightPrices> {
+    let mut nights = Vec::new();
+    let mut night = from;
+    while night < to {
+        let range = book
+            .ranges
+            .iter()
+            .find(|range| range.range.range().contains_night(night));
+        nights.push(NightPrices {
+            date: night,
+            min_nights: range.map_or(book.settings.default_min_nights, |range| {
+                range.range.min_nights
+            }),
+            prices: book
+                .channels
+                .iter()
+                .map(|channel| {
+                    let price = night_price(
+                        range.and_then(|range| range.prices.get(&channel.code).copied()),
+                        book.defaults.get(&channel.code).copied(),
+                    );
+                    (channel.code.clone(), price)
+                })
+                .collect(),
+        });
+        match night.next_day() {
+            Some(next) => night = next,
+            None => break,
+        }
+    }
+    nights
 }
 
 fn channel_name(book: &PriceBook, code: &str) -> Result<String, PriceBookError> {

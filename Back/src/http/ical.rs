@@ -13,6 +13,7 @@ use time::format_description::well_known::Rfc3339;
 
 use crate::app_state::AppState;
 use crate::application::ical::{IcalError, IcalSettings};
+use crate::domain::channel_sync::PlatformStatus;
 use crate::http::auth::AdminUser;
 use crate::http::error::ApiError;
 
@@ -81,6 +82,9 @@ pub struct FeedResponse {
     error: Option<String>,
     failing_since: Option<String>,
     stays_read: u32,
+    /// Fed by the channel manager (F013).
+    linked: bool,
+    status: PlatformStatus,
 }
 
 #[derive(Debug, Serialize)]
@@ -125,6 +129,8 @@ async fn screen(
                 error: feed.last_error.map(|error| error.to_string()),
                 failing_since: feed.failing_since.map(time_text),
                 stays_read: feed.stays_read,
+                linked: feed.linked,
+                status: feed.status,
             })
             .collect(),
         stays: screen

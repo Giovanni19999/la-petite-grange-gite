@@ -5,6 +5,7 @@
 pub mod auth;
 pub mod bookings;
 pub mod calendar;
+pub mod channel_manager;
 pub mod contact;
 pub mod error;
 pub mod health;
@@ -46,6 +47,10 @@ pub fn router(state: AppState) -> Router {
         .nest("/api/admin/payment-info", bookings::payment_routes())
         .nest("/api/admin/templates", templates::admin_routes())
         .nest("/api/admin/ical", ical::admin_routes())
+        .nest(
+            "/api/admin/channel-manager",
+            channel_manager::admin_routes(),
+        )
         .nest("/api/admin/tourist-tax", tourist_tax::admin_routes())
         .nest("/api/admin/contact-messages", contact::admin_routes())
         .nest("/api/contact", contact::public_routes())

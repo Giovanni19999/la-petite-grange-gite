@@ -7,6 +7,7 @@ use std::sync::Arc;
 use crate::application::auth::AuthService;
 use crate::application::bookings::BookingService;
 use crate::application::calendar::CalendarService;
+use crate::application::channel_manager::ChannelManagerService;
 use crate::application::contact::ContactService;
 use crate::application::health::DatabaseProbe;
 use crate::application::house_rules::HouseRulesService;
@@ -37,6 +38,7 @@ pub struct AppState {
     pub templates: Arc<TemplatesService>,
     pub bookings: Arc<BookingService>,
     pub ical: Arc<IcalService>,
+    pub channels: Arc<ChannelManagerService>,
     pub contact: Arc<ContactService>,
     pub reviews: Arc<ReviewService>,
     pub tourist_tax: Arc<TouristTaxService>,

@@ -74,6 +74,7 @@ impl PricingRepository for InMemoryPrices {
 
 fn channel(code: &str, name: &str, commission_bp: u16, payment_fees_bp: u16, vat: bool) -> Channel {
     Channel {
+        status: PlatformStatus::Active,
         code: code.into(),
         name: name.into(),
         rates: ChannelRates {
