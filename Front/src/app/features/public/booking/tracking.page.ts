@@ -79,6 +79,18 @@ const OPEN: readonly TrackedStatus[] = ['attente_virement', 'confirmee', 'acompt
               <dd class="text-right text-muted-foreground">{{ eur(b.amounts.tourist_tax) }}</dd>
             }
           </dl>
+          @if (b.amounts.tourist_tax > 0 && isOpen(b)) {
+            <p class="mt-2 text-sm text-muted-foreground" data-testid="tax-note">
+              @if (b.tourist_tax_received) {
+                {{ t.taxReceived }}
+              } @else {
+                {{ t.taxNote }}
+                @if (b.tourist_tax_methods.length > 0) {
+                  {{ t.taxHow(taxMethods(b)) }}
+                }
+              }
+            </p>
+          }
         </section>
 
         @if (b.status === 'paiement_abandonne') {
@@ -262,6 +274,11 @@ export class TrackingPage {
       hour: '2-digit',
       minute: '2-digit',
     }).format(new Date(instant));
+  }
+
+  protected taxMethods(booking: TrackedBooking): string {
+    const names = this.text().taxMethods;
+    return booking.tourist_tax_methods.map((method) => names[method]).join(', ');
   }
 
   protected isOpen(booking: TrackedBooking): boolean {

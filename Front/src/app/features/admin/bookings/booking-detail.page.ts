@@ -11,6 +11,7 @@ import { PaymentInfoApi } from '../house-rules/data-access/payment-info.api';
 import { ApiErrorBody } from '../pages/data-access/admin-pages.models';
 import { euros, parseEuros } from '../prices/data-access/price-math';
 import { RichTextEditor } from '../../../shared/rich-text/rich-text-editor';
+import { BookingTax } from '../tourist-tax/ui/booking-tax';
 import { smsCount } from '../templates/data-access/sms-count';
 import { MessageTemplate, TemplatesApi } from '../templates/data-access/templates.api';
 import {
@@ -60,7 +61,7 @@ const MESSAGE_STATUS: Record<string, string> = {
 @Component({
   selector: 'app-booking-detail-page',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [DatePipe, RouterLink, HlmButtonImports, RichTextEditor],
+  imports: [DatePipe, RouterLink, HlmButtonImports, RichTextEditor, BookingTax],
   template: `
     <section class="mx-auto flex max-w-4xl flex-col gap-6 px-4 py-8">
       <a routerLink="/admin/reservations" class="text-sm text-muted-foreground hover:underline">
@@ -209,7 +210,7 @@ const MESSAGE_STATUS: Record<string, string> = {
               {{ b.amounts.balance_due ? 'avant le ' + short(b.amounts.balance_due) : '' }}
             </dt>
             <dd class="text-right">{{ money(b.amounts.balance) }}</dd>
-            <dt>Taxe de séjour (sur place)</dt>
+            <dt>Taxe de séjour (à l'arrivée)</dt>
             <dd class="text-right">{{ money(b.amounts.tourist_tax) }}</dd>
             <dt class="font-semibold">Déjà reçu</dt>
             <dd class="text-right font-semibold" data-testid="paid">{{ money(b.amounts.paid) }}</dd>
@@ -282,6 +283,10 @@ const MESSAGE_STATUS: Record<string, string> = {
             </form>
           }
         </section>
+
+        @if (open(b.status)) {
+          <app-booking-tax [booking]="b.id" (changed)="load()" />
+        }
 
         @if (b.refundable_online > 0) {
           <form
@@ -899,7 +904,7 @@ export class BookingDetailPage {
     }
   }
 
-  private async load(): Promise<void> {
+  protected async load(): Promise<void> {
     try {
       const booking = await firstValueFrom(this.api.detail(Number(this.id())));
       this.booking.set(booking);

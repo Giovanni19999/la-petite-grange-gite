@@ -121,6 +121,9 @@ export interface TrackedBooking {
   hold_until: string | null;
   /** Deadline of a last-minute transfer (F009). */
   transfer_due: IsoDate | null;
+  /** How the tourist tax can be paid on arrival, and whether it was (F011). */
+  tourist_tax_methods: ('especes' | 'cheque' | 'virement' | 'lien')[];
+  tourist_tax_received: boolean;
 }
 
 /** Public booking API (F007). */

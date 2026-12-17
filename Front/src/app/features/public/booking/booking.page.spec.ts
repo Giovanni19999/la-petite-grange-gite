@@ -77,6 +77,8 @@ const TRACKED: TrackedBooking = {
   payable_online: 0,
   hold_until: null,
   transfer_due: null,
+  tourist_tax_methods: ['especes', 'cheque'],
+  tourist_tax_received: false,
 };
 
 describe('F007 booking and tracking pages', () => {
@@ -326,6 +328,21 @@ describe('F007 booking and tracking pages', () => {
       .flush({ ...INFO, open: false });
     await settle();
     expect(page().textContent).toContain('pas encore ouverte');
+  });
+
+  it('F011-S02 tracking page says how to pay the tourist tax, then that it was received', async () => {
+    await harness.navigateByUrl('/reservation/abc');
+    await settle();
+    http.expectOne('/api/bookings/abc').flush(TRACKED);
+    await settle();
+    const note = () => page().querySelector('[data-testid="tax-note"]')!.textContent;
+    expect(note()).toContain('au tarif en vigueur pendant votre séjour');
+    expect(note()).toContain('espèces, chèque');
+    await harness.navigateByUrl('/reservation/def');
+    await settle();
+    http.expectOne('/api/bookings/def').flush({ ...TRACKED, tourist_tax_received: true });
+    await settle();
+    expect(note()).toContain('Taxe de séjour reçue');
   });
 
   it('F007-S14 tracking page changes the arrival time', async () => {

@@ -8,6 +8,7 @@ import { AuthStore } from '../../../core/auth/auth.store';
 import { ContactMessagesApi } from '../contact/data-access/contact-messages.api';
 import { MessagingApi } from '../messaging/data-access/messaging.api';
 import { ReviewsAdminApi } from '../reviews/data-access/reviews-admin.api';
+import { TouristTaxApi } from '../tourist-tax/data-access/tourist-tax.api';
 
 /** Admin home: entry points to the admin features (the full dashboard comes later). */
 @Component({
@@ -49,10 +50,21 @@ import { ReviewsAdminApi } from '../reviews/data-access/reviews-admin.api';
         <a hlmBtn variant="outline" routerLink="/admin/calendriers">Calendriers iCal</a>
         <a hlmBtn variant="outline" routerLink="/admin/tarifs">Tarifs</a>
         <a hlmBtn variant="outline" routerLink="/admin/promotions">Promotions et options</a>
+        <a hlmBtn variant="outline" routerLink="/admin/taxe-de-sejour">Taxe de séjour</a>
         <a hlmBtn variant="outline" routerLink="/admin/regles">Règles du gîte</a>
         <a hlmBtn variant="outline" routerLink="/admin/modeles">Modèles de messages</a>
         <a hlmBtn variant="outline" routerLink="/admin/messages">Envoi des messages</a>
       </nav>
+      @if (renewalDue()) {
+        <p
+          class="mt-6 rounded-lg border border-destructive p-3 text-sm"
+          role="alert"
+          data-testid="renewal"
+        >
+          Le classement du gîte est à renouveler.
+          <a routerLink="/admin/taxe-de-sejour" class="underline">Voir la taxe de séjour</a>
+        </p>
+      }
       @if (messageProblems() > 0) {
         <p class="mt-6 rounded-lg border border-destructive p-3 text-sm" role="alert">
           {{ messageProblems() }}
@@ -73,17 +85,29 @@ export class DashboardPage {
   private readonly messaging = inject(MessagingApi);
   private readonly contact = inject(ContactMessagesApi);
   private readonly reviews = inject(ReviewsAdminApi);
+  private readonly touristTax = inject(TouristTaxApi);
   /** Failed or to-check messages (F025). */
   protected readonly messageProblems = signal(0);
   /** Messages of the contact form to read (F017). */
   protected readonly unreadMessages = signal(0);
   /** Reviews waiting for the moderation (F015). */
   protected readonly waitingReviews = signal(0);
+  /** The classification of the cottage ends soon or has ended (F011). */
+  protected readonly renewalDue = signal(false);
 
   constructor() {
     void this.loadProblems();
     void this.loadUnread();
     void this.loadWaiting();
+    void this.loadRenewal();
+  }
+
+  private async loadRenewal(): Promise<void> {
+    try {
+      this.renewalDue.set((await firstValueFrom(this.touristTax.screen())).renewal_due);
+    } catch {
+      this.renewalDue.set(false);
+    }
   }
 
   private async loadWaiting(): Promise<void> {
