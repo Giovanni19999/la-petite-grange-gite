@@ -181,3 +181,4 @@ Feature: Direct booking without online payment
 
 * v1 (2026-11-20): first version (draft).
 * v2 (2026-11-22): frozen at the owners' request: no online payment for now (ADR-0020), booking confirmed at once, deposit and balance paid offline and recorded by the owners, house rules and payment instructions shown clearly, bank details document attached to the confirmation email, alert to the owners when the deposit is late (no automatic cancellation), emails and SMS to the guest and the owners with templates edited with the rich text editor (ADR-0021); F026-S05 is tested here.
+* 2026-12-17: the bookings of the platforms linked to the channel manager are imported just before a direct booking (F013).
