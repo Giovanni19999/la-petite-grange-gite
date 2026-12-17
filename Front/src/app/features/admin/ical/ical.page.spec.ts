@@ -23,6 +23,8 @@ const SCREEN: IcalScreen = {
       error: null,
       failing_since: null,
       stays_read: 1,
+      linked: false,
+      status: 'active',
     },
     {
       code: 'booking',
@@ -34,6 +36,8 @@ const SCREEN: IcalScreen = {
       error: 'ce lien ne donne pas un calendrier iCal',
       failing_since: '2027-03-01T10:00:00Z',
       stays_read: 0,
+      linked: true,
+      status: 'active',
     },
   ],
   stays: [
@@ -86,6 +90,10 @@ describe('F014 iCal calendars page', () => {
       'https://gite.example.test/api/ical/abc.ics',
     );
     expect(page().querySelector('[data-testid="stays"]')!.textContent).toContain('conflit');
+    expect(feed('airbnb').querySelector('[data-testid="managed"]')).toBeNull();
+    expect(feed('booking').querySelector('[data-testid="managed"]')!.textContent).toContain(
+      'Reliée au channel manager',
+    );
   });
 
   it('F014-S01 saves a platform link and reads the calendars on demand', async () => {

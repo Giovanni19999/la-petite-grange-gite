@@ -82,8 +82,9 @@ interface Pending {
           Pour chaque canal : <strong>touché</strong> (ce que vous gardez) et
           <strong>affiché au client</strong> (ce que paie le voyageur, à saisir sur la plateforme).
           Saisir l'un calcule l'autre ; les deux restent modifiables. Rien n'est enregistré avant «
-          Valider ». Sans channel manager, les prix Airbnb et Booking sont à recopier sur les
-          plateformes.
+          Valider ». Les prix d'une plateforme reliée au channel manager lui sont envoyés tout seuls
+          (<a routerLink="/admin/plateformes" class="underline">Plateformes</a>) ; sinon, ils sont à
+          recopier sur la plateforme.
         </p>
       </div>
 
@@ -709,7 +710,7 @@ export class PricesPage {
       label: draft.label.trim() || null,
       min_nights: minNights,
       prices: Object.fromEntries(
-        Object.entries(prices).filter(
+        Object.entries({ ...this.hiddenPrices(range), ...prices }).filter(
           (entry): entry is [string, NonNullable<(typeof entry)[1]>] => entry[1] !== null,
         ),
       ),
@@ -940,6 +941,14 @@ export class PricesPage {
     );
   }
 
+  /** Prices of the stopped platforms in a range: not shown, but not lost when it is saved. */
+  private hiddenPrices(range: PricedRange | null): PricedRange['prices'] {
+    const shown = new Set(this.book()?.channels.map((channel) => channel.code));
+    return Object.fromEntries(
+      Object.entries(range?.prices ?? {}).filter(([code]) => !shown.has(code)),
+    );
+  }
+
   private savedDraft(range: PricedRange): RangeDraft {
     return {
       range: { start: range.start, end: range.end },
@@ -951,7 +960,12 @@ export class PricesPage {
 
   private async reload(): Promise<void> {
     try {
-      const book = await firstValueFrom(this.api.book());
+      const full = await firstValueFrom(this.api.book());
+      // A stopped platform is hidden, its prices are kept (F013).
+      const book = {
+        ...full,
+        channels: full.channels.filter((channel) => channel.status === 'active'),
+      };
       this.book.set(book);
       this.defaultRows.set(rowsFrom(book.channels, book.defaults));
       this.rangeDrafts.set({});

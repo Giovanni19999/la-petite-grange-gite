@@ -3,6 +3,7 @@ import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
 
 import { IsoDate } from '../../../../shared/dates/dates';
+import { PlatformStatus } from '../../channels/data-access/channels.api';
 
 export interface IcalSettings {
   poll_minutes: number;
@@ -21,6 +22,9 @@ export interface IcalFeed {
   error: string | null;
   failing_since: string | null;
   stays_read: number;
+  /** Fed by the channel manager (F013): its link is read only when the service is down. */
+  linked: boolean;
+  status: PlatformStatus;
 }
 
 export interface ImportedStay {
