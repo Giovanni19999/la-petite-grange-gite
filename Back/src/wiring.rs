@@ -29,6 +29,7 @@ use crate::application::pricing::{PricingPorts, PricingService};
 use crate::application::quote::QuoteService;
 use crate::application::reviews::{ReviewPorts, ReviewService};
 use crate::application::templates::TemplatesService;
+use crate::application::tourist_tax::TouristTaxService;
 use crate::config::{BookingConfig, Config, ContactConfig, PaymentProvider, SmsProvider};
 use crate::domain::auth::SessionPolicy;
 use crate::infrastructure::auth::{
@@ -53,6 +54,7 @@ use crate::infrastructure::sms::{BrevoSms, NoSms};
 use crate::infrastructure::smtp::SmtpMailer;
 use crate::infrastructure::stripe::StripeGateway;
 use crate::infrastructure::templates::MariaDbTemplates;
+use crate::infrastructure::tourist_tax::MariaDbTouristTax;
 
 /// Providers of the email and SMS sending (F025, ADR-0019).
 #[derive(Clone)]
@@ -402,6 +404,24 @@ fn review_service(
     ))
 }
 
+/// Builds the tourist tax (F011) backed by `MariaDB`.
+fn tourist_tax_service(pool: &MySqlPool) -> Arc<TouristTaxService> {
+    Arc::new(TouristTaxService::new(
+        Arc::new(MariaDbTouristTax::new(pool.clone())),
+        Arc::new(MariaDbCottages::new(pool.clone())),
+        Arc::new(SystemClock),
+    ))
+}
+
+/// Builds the house rules (F004) backed by `MariaDB`.
+fn house_rules_service(pool: &MySqlPool) -> Arc<HouseRulesService> {
+    Arc::new(HouseRulesService::new(
+        Arc::new(MariaDbCottages::new(pool.clone())),
+        Arc::new(MariaDbHouseRules::new(pool.clone())),
+        Arc::new(SystemClock),
+    ))
+}
+
 /// Technical settings the application state is built from.
 #[derive(Debug, Clone)]
 pub struct StateSettings {
@@ -455,21 +475,19 @@ pub fn app_state(
         },
         availability_max_days,
     ));
-    let house_rules = Arc::new(HouseRulesService::new(
-        Arc::new(MariaDbCottages::new(pool.clone())),
-        Arc::new(MariaDbHouseRules::new(pool.clone())),
-        Arc::new(SystemClock),
-    ));
+    let house_rules = house_rules_service(pool);
     let offers = Arc::new(OffersService::new(
         Arc::new(MariaDbCottages::new(pool.clone())),
         Arc::new(MariaDbOffers::new(pool.clone())),
         Arc::new(SystemClock),
     ));
+    let tourist_tax = tourist_tax_service(pool);
     let quotes = Arc::new(QuoteService::new(
         calendar.clone(),
         pricing.clone(),
         house_rules.clone(),
         offers.clone(),
+        tourist_tax.clone(),
         Arc::new(SystemClock),
     ));
     let messaging = Arc::new(MessagingService::new(
@@ -515,6 +533,7 @@ pub fn app_state(
     let site_url = settings.bookings.site_url.clone();
     let reviews = review_service(pool, messaging.clone(), templates.clone(), site_url);
     Ok(AppState {
+        tourist_tax,
         database: Arc::new(MariaDbProbe::new(pool.clone())),
         auth: Arc::new(auth_service(pool, settings.policy, settings.throttle)?),
         pages: Arc::new(PageService::new(

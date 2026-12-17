@@ -72,7 +72,7 @@ impl CalendarResponse {
             earliest_arrival: calendar.earliest_arrival,
             last_night: calendar.last_night,
             capacity: calendar.rules.capacity,
-            children_under: calendar.rules.tourist_tax.exempt_under,
+            children_under: calendar.children_under,
             arrival_weekdays: calendar.rules.arrival_weekdays,
             departure_weekdays: calendar.rules.departure_weekdays,
             nights: calendar

@@ -231,6 +231,48 @@ async fn f014_s01_s02_s03_platform_stays_are_imported_once_and_freed() {
 }
 
 #[tokio::test]
+async fn f011_s09_ended_stays_are_kept_when_the_feed_drops_them() {
+    let setup = setup().await;
+    let (arrival, departure) = (day(30), day(33));
+    setup.platforms.set(
+        "airbnb",
+        StatusCode::OK,
+        calendar(&[
+            ("past@airbnb.com", day(5), day(8)),
+            ("future@airbnb.com", arrival, departure),
+        ]),
+    );
+    sync(&setup).await;
+    // The first one ended yesterday.
+    sqlx::query("UPDATE imported_stays SET start_date = ?, end_date = ? WHERE uid LIKE 'past%'")
+        .bind(day(-4))
+        .bind(day(-1))
+        .execute(&setup.app.pool)
+        .await
+        .unwrap();
+    setup.platforms.set("airbnb", StatusCode::OK, calendar(&[]));
+    sync(&setup).await;
+    let summary = json_body(
+        setup
+            .app
+            .get(
+                &format!(
+                    "/api/admin/tourist-tax/summary?from={}&to={departure}",
+                    day(-10)
+                ),
+                Some(&setup.cookie),
+            )
+            .await,
+    )
+    .await;
+    let stays = summary["stays"].as_array().unwrap();
+    assert_eq!(stays.len(), 1);
+    assert_eq!(stays[0]["arrival"], day(-4).to_string());
+    let nights = prices(&setup.app, arrival, departure).await;
+    assert!(nights.iter().all(|price| !price.is_null()));
+}
+
+#[tokio::test]
 async fn f014_s04_s05_export_hides_every_detail_and_is_secret() {
     let setup = setup().await;
     let cookie = setup.cookie.clone();

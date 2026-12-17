@@ -19,6 +19,7 @@ pub mod quote;
 pub mod reviews;
 pub mod server;
 pub mod templates;
+pub mod tourist_tax;
 
 use axum::Router;
 use axum::routing::get;
@@ -45,6 +46,7 @@ pub fn router(state: AppState) -> Router {
         .nest("/api/admin/payment-info", bookings::payment_routes())
         .nest("/api/admin/templates", templates::admin_routes())
         .nest("/api/admin/ical", ical::admin_routes())
+        .nest("/api/admin/tourist-tax", tourist_tax::admin_routes())
         .nest("/api/admin/contact-messages", contact::admin_routes())
         .nest("/api/contact", contact::public_routes())
         .nest("/api/admin/reviews", reviews::admin_routes())

@@ -9,7 +9,7 @@ use crate::application::health::BoxFuture;
 use crate::application::house_rules::{HouseRulesRepository, RuleChange};
 use crate::domain::auth::UserId;
 use crate::domain::calendar::BookingHorizon;
-use crate::domain::house_rules::{Deposit, HouseRules, TouristTax, Weekdays};
+use crate::domain::house_rules::{Deposit, HouseRules, Weekdays};
 
 /// Stored names of the deposit modes.
 const PERCENTAGE: &str = "percentage";
@@ -40,9 +40,6 @@ struct RulesRow {
     deposit_percent: u8,
     deposit_fixed: u64,
     balance_days: u16,
-    tourist_tax_per_adult_night: u64,
-    tourist_tax_additional_bp: u16,
-    tourist_tax_exempt_under: u8,
     arrival_from: u16,
     departure_before: u16,
     pets_allowed: bool,
@@ -79,11 +76,6 @@ impl TryFrom<RulesRow> for HouseRules {
                 other => anyhow::bail!("unknown deposit mode stored: {other}"),
             },
             balance_days: row.balance_days,
-            tourist_tax: TouristTax {
-                per_adult_night: row.tourist_tax_per_adult_night,
-                additional_bp: row.tourist_tax_additional_bp,
-                exempt_under: row.tourist_tax_exempt_under,
-            },
             horizon: BookingHorizon {
                 months: row.reservable_months,
                 until: row.reservable_until,
@@ -131,8 +123,7 @@ impl HouseRulesRepository for MariaDbHouseRules {
             let row: RulesRow = sqlx::query_as(
                 "SELECT reservable_months, reservable_until, capacity, min_delay_days, \
                  arrival_weekdays, departure_weekdays, deposit_mode, deposit_percent, \
-                 deposit_fixed, balance_days, tourist_tax_per_adult_night, \
-                 tourist_tax_additional_bp, tourist_tax_exempt_under, arrival_from, \
+                 deposit_fixed, balance_days, arrival_from, \
                  departure_before, pets_allowed, deposit_alert_days, terms_page_id, \
                  balance_reminder_days, balance_reminder_interval, free_cancellation_days, \
                  early_refund_percent, late_refund_percent, offline_deposit, \
@@ -169,8 +160,7 @@ impl HouseRulesRepository for MariaDbHouseRules {
                  capacity = ?, min_delay_days = ?, arrival_weekdays = ?, departure_weekdays = ?, \
                  deposit_mode = ?, deposit_percent = COALESCE(?, deposit_percent), \
                  deposit_fixed = COALESCE(?, deposit_fixed), balance_days = ?, \
-                 tourist_tax_per_adult_night = ?, tourist_tax_additional_bp = ?, \
-                 tourist_tax_exempt_under = ?, arrival_from = ?, departure_before = ?, \
+                 arrival_from = ?, departure_before = ?, \
                  pets_allowed = ?, deposit_alert_days = ?, terms_page_id = ?, \
                  balance_reminder_days = ?, balance_reminder_interval = ?, \
                  free_cancellation_days = ?, early_refund_percent = ?, late_refund_percent = ?, \
@@ -188,9 +178,6 @@ impl HouseRulesRepository for MariaDbHouseRules {
             .bind(percent)
             .bind(fixed)
             .bind(rules.balance_days)
-            .bind(rules.tourist_tax.per_adult_night)
-            .bind(rules.tourist_tax.additional_bp)
-            .bind(rules.tourist_tax.exempt_under)
             .bind(rules.arrival_from)
             .bind(rules.departure_before)
             .bind(rules.pets_allowed)

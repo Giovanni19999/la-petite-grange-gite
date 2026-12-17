@@ -11,6 +11,7 @@ use crate::application::calendar::{CalendarError, CalendarService};
 use crate::application::house_rules::HouseRulesService;
 use crate::application::offers::OffersService;
 use crate::application::pricing::{PriceBookError, PricingService};
+use crate::application::tourist_tax::TouristTaxService;
 use crate::domain::calendar::paris_date;
 use crate::domain::house_rules::{HouseRules, earliest_arrival};
 use crate::domain::offers::{Promotion, StayOption};
@@ -28,6 +29,8 @@ pub struct PublicCalendar {
     /// Last night that can be booked (booking horizon of F005).
     pub last_night: Date,
     pub rules: HouseRules,
+    /// Guests under this age are children, exempted from the tourist tax (F011).
+    pub children_under: u8,
     /// Each night of the asked range; `price` is `None` when it cannot be booked.
     pub nights: Vec<NightOffer>,
 }
@@ -77,6 +80,7 @@ pub struct QuoteService {
     pricing: Arc<PricingService>,
     rules: Arc<HouseRulesService>,
     offers: Arc<OffersService>,
+    tax: Arc<TouristTaxService>,
     clock: Arc<dyn Clock>,
 }
 
@@ -93,6 +97,7 @@ impl QuoteService {
         pricing: Arc<PricingService>,
         rules: Arc<HouseRulesService>,
         offers: Arc<OffersService>,
+        tax: Arc<TouristTaxService>,
         clock: Arc<dyn Clock>,
     ) -> Self {
         Self {
@@ -100,6 +105,7 @@ impl QuoteService {
             pricing,
             rules,
             offers,
+            tax,
             clock,
         }
     }
@@ -119,6 +125,7 @@ impl QuoteService {
             earliest_arrival: earliest,
             last_night: rules.horizon.first_closed_night(today) - Duration::days(1),
             rules,
+            children_under: self.tax.settings().await?.exempt_under,
             nights,
         })
     }
@@ -153,6 +160,7 @@ impl QuoteService {
             .into_iter()
             .map(|stored| (stored.id, stored.option))
             .collect();
+        let tax_rates = self.tax.rates().await?;
         let quote = quote(
             &request,
             QuoteContext {
@@ -162,6 +170,7 @@ impl QuoteService {
                 cleaning_fee,
                 promotions: &promotions,
                 options: &options,
+                tax_rates: &tax_rates,
             },
         )
         .map_err(QuoteError::Refused)?;

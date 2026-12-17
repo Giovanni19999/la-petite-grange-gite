@@ -12,13 +12,11 @@ use crate::domain::calendar::BookingHorizon;
 const MAX_CAPACITY: u8 = 50;
 const MAX_DAYS: u16 = 365;
 const MAX_HORIZON_MONTHS: u16 = 60;
-const MAX_EXEMPT_AGE: u8 = 25;
 const MAX_REMINDER_INTERVAL: u16 = 60;
 /// Shortest and longest payment page the provider accepts (ADR-0024).
 const MIN_HOLD_MINUTES: u16 = 30;
 const MAX_HOLD_MINUTES: u16 = 24 * 60;
 const MAX_TRANSFER_DAYS: u16 = 30;
-const FULL_BP: u32 = 10_000;
 const PERCENT: u64 = 100;
 
 /// Days of the week allowed for arrivals or departures, as ISO numbers (Monday = 1).
@@ -112,28 +110,6 @@ impl Deposit {
     }
 }
 
-/// Tourist tax paid on arrival (the dated rates and the town-hall summary come with F011).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct TouristTax {
-    /// Per adult and per night, in cents.
-    pub per_adult_night: u64,
-    /// Additional (departmental) tax, in basis points of the tax.
-    pub additional_bp: u16,
-    /// Guests younger than this are exempted (the quote counts them as children).
-    pub exempt_under: u8,
-}
-
-impl TouristTax {
-    /// Tax of a stay, rounded to the cent.
-    #[must_use]
-    pub fn of(self, adults: u8, nights: u64) -> u64 {
-        let base = u64::from(adults) * nights * self.per_adult_night;
-        let full = u64::from(FULL_BP);
-        (base * (full + u64::from(self.additional_bp)) + full / 2) / full
-    }
-}
-
 /// The house rules of F004 and F007.
 ///
 /// The `serde` defaults of the F007 fields only read the history lines written before F007;
@@ -150,7 +126,6 @@ pub struct HouseRules {
     pub deposit: Deposit,
     /// The balance is due this many days before arrival.
     pub balance_days: u16,
-    pub tourist_tax: TouristTax,
     /// Booking horizon of F005, edited on the same screen.
     pub horizon: BookingHorizon,
     /// Arrival from, in minutes after midnight (F007).
@@ -253,10 +228,6 @@ pub enum RuleError {
     DepositAmount,
     #[error("solde : de 0 à {MAX_DAYS} jours avant l'arrivée")]
     BalanceDays,
-    #[error("taxe additionnelle : de 0 à 100 %")]
-    AdditionalTax,
-    #[error("âge d'exonération : de 0 à {MAX_EXEMPT_AGE} ans")]
-    ExemptAge,
     #[error("réservable : de 1 à {MAX_HORIZON_MONTHS} mois")]
     HorizonMonths,
     #[error("heure d'arrivée : une heure ronde ou une demi-heure")]
@@ -310,12 +281,6 @@ impl HouseRules {
         }
         if self.balance_days > MAX_DAYS {
             errors.push(RuleError::BalanceDays);
-        }
-        if u32::from(self.tourist_tax.additional_bp) > FULL_BP {
-            errors.push(RuleError::AdditionalTax);
-        }
-        if self.tourist_tax.exempt_under > MAX_EXEMPT_AGE {
-            errors.push(RuleError::ExemptAge);
         }
         if !(1..=MAX_HORIZON_MONTHS).contains(&self.horizon.months) {
             errors.push(RuleError::HorizonMonths);
@@ -373,15 +338,6 @@ impl HouseRules {
             (
                 "Solde",
                 format!("{} avant l'arrivée", days(self.balance_days)),
-            ),
-            ("Taxe de séjour", euros(self.tourist_tax.per_adult_night)),
-            (
-                "Taxe additionnelle",
-                percent_bp(self.tourist_tax.additional_bp),
-            ),
-            (
-                "Exonération",
-                format!("moins de {} ans", self.tourist_tax.exempt_under),
             ),
             ("Réservable", horizon(self.horizon)),
             ("Arrivée à partir de", clock_time(self.arrival_from)),
@@ -467,18 +423,6 @@ pub fn euros(cents: u64) -> String {
     }
 }
 
-fn percent_bp(bp: u16) -> String {
-    if bp.is_multiple_of(100) {
-        format!("{} %", bp / 100)
-    } else {
-        format!(
-            "{},{}",
-            bp / 100,
-            format!("{:02}", bp % 100).trim_end_matches('0')
-        ) + " %"
-    }
-}
-
 fn deposit(deposit: Deposit) -> String {
     match deposit {
         Deposit::Percentage { percent } => format!("{percent} %"),
@@ -520,11 +464,6 @@ mod tests {
             departure_weekdays: Weekdays::ALL,
             deposit: Deposit::Percentage { percent: 50 },
             balance_days: 30,
-            tourist_tax: TouristTax {
-                per_adult_night: 0,
-                additional_bp: 0,
-                exempt_under: 18,
-            },
             horizon: BookingHorizon {
                 months: 24,
                 until: None,
@@ -547,16 +486,10 @@ mod tests {
     }
 
     #[test]
-    fn f004_s03_deposit_and_tourist_tax() {
+    fn f004_s03_deposit() {
         assert_eq!(Deposit::Percentage { percent: 50 }.of(36_000), 18_000);
         assert_eq!(Deposit::Percentage { percent: 30 }.of(33_333), 10_000);
         assert_eq!(Deposit::Fixed { amount: 50_000 }.of(36_000), 36_000);
-        let tax = TouristTax {
-            per_adult_night: 170,
-            additional_bp: 1000,
-            exempt_under: 18,
-        };
-        assert_eq!(tax.of(2, 3), 1122);
     }
 
     #[test]
@@ -580,10 +513,6 @@ mod tests {
             capacity: 0,
             arrival_weekdays: serde_json::from_str("[]").unwrap(),
             deposit: Deposit::Percentage { percent: 0 },
-            tourist_tax: TouristTax {
-                additional_bp: 12_000,
-                ..rules().tourist_tax
-            },
             horizon: BookingHorizon {
                 months: 0,
                 until: None,
@@ -596,7 +525,6 @@ mod tests {
                 RuleError::Capacity,
                 RuleError::ArrivalWeekdays,
                 RuleError::DepositPercent,
-                RuleError::AdditionalTax,
                 RuleError::HorizonMonths,
             ]
         );
@@ -614,11 +542,6 @@ mod tests {
     fn f004_s09_changes_are_described() {
         let after = HouseRules {
             capacity: 6,
-            tourist_tax: TouristTax {
-                per_adult_night: 170,
-                additional_bp: 1000,
-                exempt_under: 18,
-            },
             horizon: BookingHorizon {
                 months: 24,
                 until: Some(date!(2028 - 06 - 30)),
@@ -627,7 +550,7 @@ mod tests {
         };
         assert_eq!(
             rules().describe_changes(&after),
-            "Capacité : 5 → 6 ; Taxe de séjour : 0 € → 1,70 € ; Taxe additionnelle : 0 % → 10 % ; \
+            "Capacité : 5 → 6 ; \
              Réservable : 24 mois → 24 mois, jusqu'au 30/06/2028 au plus tard"
         );
         assert_eq!(

@@ -20,3 +20,4 @@ pub mod pricing;
 pub mod quote;
 pub mod reviews;
 pub mod templates;
+pub mod tourist_tax;

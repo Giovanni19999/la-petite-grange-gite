@@ -108,10 +108,12 @@ pub trait IcalRepository: Send + Sync {
         channel_id: u64,
         token: &'a str,
     ) -> BoxFuture<'a, anyhow::Result<()>>;
+    /// Without address, the stays that have not ended are removed.
     fn set_import_url<'a>(
         &'a self,
         channel_id: u64,
         url: Option<&'a str>,
+        today: Date,
     ) -> BoxFuture<'a, anyhow::Result<()>>;
     fn set_token<'a>(
         &'a self,
@@ -120,7 +122,7 @@ pub trait IcalRepository: Send + Sync {
     ) -> BoxFuture<'a, anyhow::Result<()>>;
     fn feed_by_token<'a>(&'a self, token: &'a str) -> BoxFuture<'a, anyhow::Result<Option<Feed>>>;
     /// Stores the stays of a successful read: new UIDs added, known ones updated, missing ones
-    /// removed; the feed marked read; in one transaction.
+    /// removed unless they ended (F011); the feed marked read; in one transaction.
     fn replace_stays<'a>(
         &'a self,
         cottage: CottageId,
@@ -359,7 +361,11 @@ impl IcalService {
             ]));
         }
         self.repository
-            .set_import_url(feed.channel_id, (!url.is_empty()).then_some(url.as_str()))
+            .set_import_url(
+                feed.channel_id,
+                (!url.is_empty()).then_some(url.as_str()),
+                paris_date(self.clock.now()),
+            )
             .await?;
         Ok(())
     }

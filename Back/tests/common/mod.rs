@@ -173,6 +173,19 @@ impl TestApp {
         self.router.clone().oneshot(request).await.unwrap()
     }
 
+    /// Tourist tax rate of every night (F011).
+    pub async fn set_tax_rate(&self, cookie: &str, per_adult_night: u64, additional_bp: u16) {
+        let response = self
+            .send_json(
+                "PUT",
+                "/api/admin/tourist-tax/rates/2020-01-01",
+                Some(cookie),
+                &json!({ "per_adult_night": per_adult_night, "additional_bp": additional_bp }),
+            )
+            .await;
+        assert_eq!(response.status(), axum::http::StatusCode::NO_CONTENT);
+    }
+
     pub async fn login(&self, email: &str, password: &str) -> Response {
         self.send(
             Request::post("/api/auth/login")

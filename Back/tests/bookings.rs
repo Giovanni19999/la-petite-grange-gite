@@ -26,7 +26,7 @@ fn day(days: i64) -> Date {
 async fn ready(app: &TestApp, cookie: &str) {
     let mut rules = json_body(app.get("/api/admin/house-rules", Some(cookie)).await).await;
     rules["terms_page"] = json!(TERMS_PAGE);
-    rules["tourist_tax"]["per_adult_night"] = json!(150);
+    app.set_tax_rate(cookie, 150, 0).await;
     let status = app
         .send_json("PUT", "/api/admin/house-rules", Some(cookie), &rules)
         .await
