@@ -22,6 +22,7 @@ Website of a 3-star holiday cottage in France: bilingual showcase (FR/EN), **ins
 * [Architecture decision records](docs/adr/) (MADR)
 * [Features](docs/features/README.md) (user stories and Gherkin acceptance criteria)
 * [Changelog](CHANGELOG.md)
+* [Contributing](CONTRIBUTING.md), [code of conduct](CODE_OF_CONDUCT.md), [security policy](SECURITY.md), [accessibility](ACCESSIBILITY.md)
 
 ## Run the API locally
 
