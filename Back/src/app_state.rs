@@ -9,6 +9,7 @@ use crate::application::bookings::BookingService;
 use crate::application::calendar::CalendarService;
 use crate::application::channel_manager::ChannelManagerService;
 use crate::application::contact::ContactService;
+use crate::application::guest_data::GuestDataService;
 use crate::application::health::DatabaseProbe;
 use crate::application::house_rules::HouseRulesService;
 use crate::application::ical::IcalService;
@@ -19,6 +20,7 @@ use crate::application::pages::PageService;
 use crate::application::pricing::PricingService;
 use crate::application::quote::QuoteService;
 use crate::application::reviews::ReviewService;
+use crate::application::statistics::StatisticsService;
 use crate::application::templates::TemplatesService;
 use crate::application::tourist_tax::TouristTaxService;
 
@@ -42,6 +44,8 @@ pub struct AppState {
     pub contact: Arc<ContactService>,
     pub reviews: Arc<ReviewService>,
     pub tourist_tax: Arc<TouristTaxService>,
+    pub statistics: Arc<StatisticsService>,
+    pub guest_data: Arc<GuestDataService>,
     /// Directory of the public media files, served by the API itself in development only
     /// (`SERVE_MEDIA_FILES`); in production Caddy serves them (ADR-0017).
     pub serve_media_dir: Option<PathBuf>,
