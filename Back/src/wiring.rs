@@ -21,6 +21,7 @@ use crate::application::channel_manager::{
     ChannelManagerPorts, ChannelManagerService, ManagerMode,
 };
 use crate::application::contact::{ContactService, ContactSettings};
+use crate::application::guest_data::GuestDataService;
 use crate::application::house_rules::HouseRulesService;
 use crate::application::ical::IcalService;
 use crate::application::media::{MediaPorts, MediaService, MediaSettings};
@@ -31,6 +32,7 @@ use crate::application::payment_gateway::{NoPayment, PaymentGateway};
 use crate::application::pricing::{PricingPorts, PricingService};
 use crate::application::quote::QuoteService;
 use crate::application::reviews::{ReviewPorts, ReviewService};
+use crate::application::statistics::StatisticsService;
 use crate::application::templates::TemplatesService;
 use crate::application::tourist_tax::TouristTaxService;
 use crate::config::{
@@ -47,6 +49,7 @@ use crate::infrastructure::calendar::{MariaDbBlockedPeriods, MariaDbCottages};
 use crate::infrastructure::channel_manager::MariaDbChannelManager;
 use crate::infrastructure::contact::MariaDbContact;
 use crate::infrastructure::documents::FsDocuments;
+use crate::infrastructure::guest_data::MariaDbGuestData;
 use crate::infrastructure::house_rules::MariaDbHouseRules;
 use crate::infrastructure::ical::{HttpFeeds, MariaDbIcal};
 use crate::infrastructure::images::WebpImageProcessor;
@@ -60,6 +63,7 @@ use crate::infrastructure::pricing::MariaDbPricing;
 use crate::infrastructure::reviews::MariaDbReviews;
 use crate::infrastructure::sms::{BrevoSms, NoSms};
 use crate::infrastructure::smtp::SmtpMailer;
+use crate::infrastructure::statistics::MariaDbStatistics;
 use crate::infrastructure::stripe::StripeGateway;
 use crate::infrastructure::templates::MariaDbTemplates;
 use crate::infrastructure::tourist_tax::MariaDbTouristTax;
@@ -161,12 +165,7 @@ impl Infrastructure {
     #[must_use]
     pub fn start_message_worker(&self, state: &AppState) -> tokio::task::JoinHandle<()> {
         spawn_message_worker(
-            state.messaging.clone(),
-            state.bookings.clone(),
-            state.ical.clone(),
-            state.channels.clone(),
-            state.contact.clone(),
-            state.reviews.clone(),
+            state.clone(),
             Duration::from_secs(u64::from(self.config.messaging.worker_interval_seconds)),
         )
     }
@@ -278,20 +277,18 @@ async fn settle_bookings(bookings: &BookingService) {
 }
 
 /// Background task: marks the messages interrupted by a stop `to_check`, then exchanges with
-/// the channel manager and sends the due messages every `interval`, reads the iCal feeds that are due, looks for late
-/// deposits, forgets the old contact messages and reminds of the waiting reviews every hour,
-/// until aborted.
+/// the channel manager and sends the due messages every `interval`, reads the iCal feeds that
+/// are due and makes the hourly checks, until aborted.
 #[must_use]
-pub fn spawn_message_worker(
-    messaging: Arc<MessagingService>,
-    bookings: Arc<BookingService>,
-    ical: Arc<IcalService>,
-    channels: Arc<ChannelManagerService>,
-    contact: Arc<ContactService>,
-    reviews: Arc<ReviewService>,
-    interval: Duration,
-) -> tokio::task::JoinHandle<()> {
+pub fn spawn_message_worker(state: AppState, interval: Duration) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
+        let AppState {
+            messaging,
+            bookings,
+            ical,
+            channels,
+            ..
+        } = state.clone();
         match messaging.recover_interrupted().await {
             Ok(0) => {}
             Ok(count) => tracing::warn!(count, "interrupted messages marked to check"),
@@ -321,32 +318,42 @@ pub fn spawn_message_worker(
             }
             if last_check.is_none_or(|at| at.elapsed() >= DEPOSIT_CHECK) {
                 last_check = Some(tokio::time::Instant::now());
-                match bookings.alert_late_deposits().await {
-                    Ok(0) => {}
-                    Ok(count) => tracing::info!(count, "late deposits alerted"),
-                    Err(error) => tracing::error!(%error, "cannot look for late deposits"),
-                }
-                match bookings.remind_balances().await {
-                    Ok(0) => {}
-                    Ok(count) => tracing::info!(count, "balance reminders and alerts recorded"),
-                    Err(error) => tracing::error!(%error, "cannot look for balances to remind"),
-                }
-                match contact.forget_old().await {
-                    Ok(0) => {}
-                    Ok(count) => tracing::info!(count, "old contact messages deleted"),
-                    Err(error) => tracing::error!(%error, "cannot delete the old contact messages"),
-                }
-                match reviews.remind_waiting().await {
-                    Ok(0) => {}
-                    Ok(count) => tracing::info!(count, "reminders of waiting reviews queued"),
-                    Err(error) => tracing::error!(%error, "cannot look for the waiting reviews"),
-                }
+                hourly_checks(&state).await;
             }
             if let Err(error) = messaging.process_due().await {
                 tracing::error!(%error, "message sending round failed");
             }
         }
     })
+}
+
+/// Every hour: late deposits and balances, waiting reviews, data no longer to be kept.
+async fn hourly_checks(state: &AppState) {
+    match state.bookings.alert_late_deposits().await {
+        Ok(0) => {}
+        Ok(count) => tracing::info!(count, "late deposits alerted"),
+        Err(error) => tracing::error!(%error, "cannot look for late deposits"),
+    }
+    match state.bookings.remind_balances().await {
+        Ok(0) => {}
+        Ok(count) => tracing::info!(count, "balance reminders and alerts recorded"),
+        Err(error) => tracing::error!(%error, "cannot look for balances to remind"),
+    }
+    match state.contact.forget_old().await {
+        Ok(0) => {}
+        Ok(count) => tracing::info!(count, "old contact messages deleted"),
+        Err(error) => tracing::error!(%error, "cannot delete the old contact messages"),
+    }
+    match state.reviews.remind_waiting().await {
+        Ok(0) => {}
+        Ok(count) => tracing::info!(count, "reminders of waiting reviews queued"),
+        Err(error) => tracing::error!(%error, "cannot look for the waiting reviews"),
+    }
+    match state.guest_data.forget_old().await {
+        Ok(0) => {}
+        Ok(count) => tracing::info!(count, "guests anonymised after the retention period"),
+        Err(error) => tracing::error!(%error, "cannot anonymise the old guests"),
+    }
 }
 
 /// Builds the iCal synchronisation (F014) backed by `MariaDB` and HTTP.
@@ -458,6 +465,28 @@ fn review_service(
         messaging,
         templates,
         site_url,
+    ))
+}
+
+/// Builds the statistics (F018) backed by `MariaDB`.
+fn statistics_service(
+    pool: &MySqlPool,
+    calendar: Arc<CalendarService>,
+    pricing: Arc<PricingService>,
+) -> Arc<StatisticsService> {
+    Arc::new(StatisticsService::new(
+        Arc::new(MariaDbStatistics::new(pool.clone())),
+        calendar,
+        pricing,
+        Arc::new(SystemClock),
+    ))
+}
+
+/// Builds the retention of the guests' data (F018) backed by `MariaDB`.
+fn guest_data_service(pool: &MySqlPool) -> Arc<GuestDataService> {
+    Arc::new(GuestDataService::new(
+        Arc::new(MariaDbGuestData::new(pool.clone())),
+        Arc::new(SystemClock),
     ))
 }
 
@@ -604,6 +633,8 @@ pub fn app_state(
     let site_url = settings.bookings.site_url.clone();
     let reviews = review_service(pool, messaging.clone(), templates.clone(), site_url);
     Ok(AppState {
+        statistics: statistics_service(pool, calendar.clone(), pricing.clone()),
+        guest_data: guest_data_service(pool),
         tourist_tax,
         database: Arc::new(MariaDbProbe::new(pool.clone())),
         auth: Arc::new(auth_service(pool, settings.policy, settings.throttle)?),

@@ -9,6 +9,7 @@ use time::{Date, Duration, OffsetDateTime};
 use crate::application::auth::Clock;
 use crate::application::calendar::{CottageId, CottageRepository};
 use crate::application::health::BoxFuture;
+use crate::application::spreadsheet::{self, cell, day, decimal};
 use crate::domain::auth::UserId;
 use crate::domain::calendar::paris_date;
 use crate::domain::tourist_tax::{
@@ -487,30 +488,6 @@ fn state_text(line: &TaxLine) -> String {
     .to_owned()
 }
 
-fn day(date: Date) -> String {
-    format!(
-        "{:02}/{:02}/{}",
-        date.day(),
-        date.month() as u8,
-        date.year()
-    )
-}
-
-/// Cents → "11,22".
-fn decimal(cents: u64) -> String {
-    format!("{},{:02}", cents / 100, cents % 100)
-}
-
-/// A quoted cell that a spreadsheet never reads as a formula.
-fn cell(text: &str) -> String {
-    let guard = if text.starts_with(['=', '+', '-', '@', '\t', '\r']) {
-        "'"
-    } else {
-        ""
-    };
-    format!("\"{guard}{}\"", text.replace('"', "\"\""))
-}
-
 /// The lines for a French spreadsheet: semicolons, decimal commas, BOM; no guest name.
 fn csv(lines: &[TaxLine], registration: &str) -> String {
     const HEADERS: [&str; 16] = [
@@ -531,17 +508,14 @@ fn csv(lines: &[TaxLine], registration: &str) -> String {
         "Moyen de paiement",
         "Numéro d'enregistrement",
     ];
-    let mut out = "\u{feff}".to_owned();
-    out.push_str(&HEADERS.map(cell).join(";"));
-    out.push_str("\r\n");
-    for line in lines {
+    let rows = lines.iter().map(|line| {
         let stay = &line.stay;
         let guests = stay.guests.as_ref();
         let count = |value: fn(&TaxGuests) -> u8| {
             guests.map_or_else(String::new, |guests| value(guests).to_string())
         };
         let receipt = stay.receipt;
-        let row = [
+        [
             day(stay.arrival),
             day(stay.departure),
             stay.nights().to_string(),
@@ -558,11 +532,9 @@ fn csv(lines: &[TaxLine], registration: &str) -> String {
             receipt.map_or_else(String::new, |receipt| day(receipt.on)),
             receipt.map_or_else(String::new, |receipt| cell(receipt.method.label())),
             cell(registration),
-        ];
-        out.push_str(&row.join(";"));
-        out.push_str("\r\n");
-    }
-    out
+        ]
+    });
+    spreadsheet::file(HEADERS, rows)
 }
 
 #[cfg(test)]

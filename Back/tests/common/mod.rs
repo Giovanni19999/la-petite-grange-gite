@@ -15,6 +15,7 @@ use gite_api::application::auth::LoginThrottle;
 use gite_api::application::bookings::BookingService;
 use gite_api::application::channel_manager::ChannelManagerService;
 use gite_api::application::contact::ContactService;
+use gite_api::application::guest_data::GuestDataService;
 use gite_api::application::media::MediaSettings;
 use gite_api::application::messaging::MessagingService;
 use gite_api::application::reviews::ReviewService;
@@ -61,6 +62,8 @@ pub struct TestApp {
     pub reviews: Arc<ReviewService>,
     /// Exchanges with the platforms, to run a round of the background task by hand (F013).
     pub channels: Arc<ChannelManagerService>,
+    /// Retention of the guests' data, to anonymise by hand (F018).
+    pub guest_data: Arc<GuestDataService>,
     pub pool: MySqlPool,
 }
 
@@ -187,6 +190,7 @@ impl TestApp {
             contact: state.contact.clone(),
             reviews: state.reviews.clone(),
             channels: state.channels.clone(),
+            guest_data: state.guest_data.clone(),
             router: router(state),
             _container: container,
             media_dir,
