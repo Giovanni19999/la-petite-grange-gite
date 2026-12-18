@@ -52,6 +52,22 @@ describe('admin home', () => {
     );
   });
 
+  it('F012-S06 warns when the turnover nears the threshold', async () => {
+    TestBed.configureTestingModule({
+      providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+    });
+    const fixture = TestBed.createComponent(DashboardPage);
+    const http = TestBed.inject(HttpTestingController);
+    http
+      .expectOne('/api/admin/vat/alert')
+      .flush({ year: 2027, threshold: 8_500_000, turnover: 8_000_000, alert_bp: 9000 });
+    http.match(() => true).forEach((request) => request.flush({ count: 0 }));
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const page = fixture.nativeElement as HTMLElement;
+    expect(page.querySelector('[data-testid="threshold"]')!.textContent).toContain('près du seuil');
+  });
+
   it('F011-S06 warns when the classification is to be renewed', async () => {
     TestBed.configureTestingModule({
       providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([])],

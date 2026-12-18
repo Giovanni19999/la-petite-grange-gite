@@ -19,6 +19,10 @@ export const BOOKING_TEXT = {
     balance: (date: string) => `Solde, à régler avant le ${date}`,
     tax: 'Taxe de séjour, à régler à l’arrivée',
     taxNote: 'La taxe de séjour est calculée au tarif en vigueur pendant votre séjour.',
+    vatIncluded: (amount: string) => `dont TVA ${amount}`,
+    invoices: 'Vos factures',
+    invoiceKinds: { invoice: 'Facture', credit_note: 'Avoir' },
+    download: 'Télécharger (PDF)',
     taxReceived: 'Taxe de séjour reçue, merci !',
     taxHow: (methods: string) => `Moyens acceptés à l’arrivée : ${methods}.`,
     taxMethods: {
@@ -119,6 +123,10 @@ export const BOOKING_TEXT = {
     balance: (date: string) => `Balance, to pay by ${date}`,
     tax: 'Tourist tax, paid on arrival',
     taxNote: 'The tourist tax is charged at the rate in force during your stay.',
+    vatIncluded: (amount: string) => `including VAT of ${amount}`,
+    invoices: 'Your invoices',
+    invoiceKinds: { invoice: 'Invoice', credit_note: 'Credit note' },
+    download: 'Download (PDF)',
     taxReceived: 'Tourist tax received, thank you!',
     taxHow: (methods: string) => `Accepted on arrival: ${methods}.`,
     taxMethods: {

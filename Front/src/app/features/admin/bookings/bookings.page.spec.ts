@@ -141,7 +141,13 @@ describe('F007 bookings screens', () => {
     http = TestBed.inject(HttpTestingController);
   });
 
-  afterEach(() => http.verify());
+  afterEach(() => {
+    // The invoices of the booking (F012) are read again with each detail: tested apart.
+    http
+      .match((request) => request.url.startsWith('/api/admin/invoices/booking/'))
+      .forEach((request) => request.flush([]));
+    http.verify();
+  });
 
   const page = () => harness.routeNativeElement as HTMLElement;
   const button = (text: string) =>

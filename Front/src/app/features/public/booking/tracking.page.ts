@@ -93,6 +93,23 @@ const OPEN: readonly TrackedStatus[] = ['attente_virement', 'confirmee', 'acompt
           }
         </section>
 
+        @if (b.invoices?.length) {
+          <section class="rounded-lg border p-4" data-testid="invoices">
+            <h2 class="text-lg font-semibold">{{ t.invoices }}</h2>
+            <ul class="mt-2 flex flex-col gap-2 text-sm">
+              @for (invoice of b.invoices; track invoice.id) {
+                <li class="flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    {{ t.invoiceKinds[invoice.kind] }} {{ invoice.number }} ·
+                    {{ long(invoice.issued_on) }} · {{ eur(invoice.total) }}
+                  </span>
+                  <a class="underline" [href]="pdfUrl(invoice.id)" download>{{ t.download }}</a>
+                </li>
+              }
+            </ul>
+          </section>
+        }
+
         @if (b.status === 'paiement_abandonne') {
           <section class="rounded-lg border p-4" data-testid="abandoned">
             <p>{{ t.abandoned }}</p>
@@ -354,6 +371,10 @@ export class TrackingPage {
     } catch (error) {
       this.timeError.set(this.message(error));
     }
+  }
+
+  protected pdfUrl(id: number): string {
+    return this.api.invoicePdfUrl(this.token(), id);
   }
 
   private async load(token: string): Promise<void> {
