@@ -1,7 +1,7 @@
 ---
 id: FNNN
 title: "{Feature title}"
-status: draft            # draft | frozen | implemented
+status: draft            # draft | frozen | implemented | dropped
 version: 1
 adr: []                  # e.g. [ADR-0005]
 ---

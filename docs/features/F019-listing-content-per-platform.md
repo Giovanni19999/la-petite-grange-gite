@@ -1,12 +1,14 @@
 ---
 id: F019
 title: "Listing content per platform (assisted mode)"
-status: draft
-version: 1
+status: dropped
+version: 2
 adr: [ADR-0007, ADR-0017]
 ---
 
 # F019 - Listing content per platform (assisted mode)
+
+> **Dropped** (2026-12-18): the owners keep editing their Airbnb and Booking listings on the platforms themselves. Kept for the record; nothing of it is coded.
 
 ## User story
 
@@ -68,3 +70,4 @@ Feature: Listing content per platform
 ## Changelog
 
 * v1 (2026-11-20): first version (draft).
+* v2 (2026-12-18): dropped by the owners, who edit their listings on the platforms.

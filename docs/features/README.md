@@ -1,6 +1,6 @@
 # Features
 
-One sheet per feature, using the [template](000-template.md). A feature is coded only when its status is **frozen**; a frozen sheet changes only through a new version (see its changelog). Acceptance scenarios are written in Gherkin and their ids (`FNNN-SNN`) appear in the test names.
+One sheet per feature, using the [template](000-template.md). A feature is coded only when its status is **frozen**; a **dropped** sheet is kept for the record and never coded; a frozen sheet changes only through a new version (see its changelog). Acceptance scenarios are written in Gherkin and their ids (`FNNN-SNN`) appear in the test names.
 
 | Id | Feature | Status | ADR |
 |---|---|---|---|
@@ -23,7 +23,7 @@ One sheet per feature, using the [template](000-template.md). A feature is coded
 | [F016](F016-editable-messages.md) | Scheduled and manual messages, owners' own templates, template versions | implemented | 0010, 0015, 0019, 0021, 0023 |
 | [F017](F017-contact-form.md) | Contact form with owner notification (Reply-To) | implemented | 0009, 0010, 0019, 0021 |
 | [F018](F018-statistics.md) | Statistics | implemented | 0007, 0010, 0022, 0026, 0027 |
-| [F019](F019-listing-content-per-platform.md) | Listing content per platform (assisted mode) | draft | 0007, 0017 |
+| [F019](F019-listing-content-per-platform.md) | Listing content per platform (assisted mode) | dropped | 0007, 0017 |
 | [F020](F020-appearance-themes.md) | Appearance: predefined light themes (blue default) | implemented | 0004, 0009, 0013, 0028 |
 | [F021](F021-frontend-foundation.md) | Frontend foundation: Angular SSR, light blue theme, public and admin areas | implemented | 0004 |
 | [F022](F022-containers.md) | Containers: API and front end in separate images, behind Caddy | implemented | 0012 |
