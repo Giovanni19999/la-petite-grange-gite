@@ -1836,6 +1836,7 @@ fn conditions_of(
         rules,
         payment_instructions,
         terms,
+        vat: Some(quoted.vat.clone()),
     }
 }
 

@@ -12,6 +12,7 @@ pub mod guest_data;
 pub mod health;
 pub mod house_rules;
 pub mod ical;
+pub mod invoices;
 pub mod last_minute;
 pub mod media;
 pub mod messaging;

@@ -9,6 +9,7 @@ use time::{Date, Duration};
 use crate::application::auth::Clock;
 use crate::application::calendar::{CalendarError, CalendarService};
 use crate::application::house_rules::HouseRulesService;
+use crate::application::invoices::VatRegimeRepository;
 use crate::application::offers::OffersService;
 use crate::application::pricing::{PriceBookError, PricingService};
 use crate::application::tourist_tax::TouristTaxService;
@@ -18,6 +19,7 @@ use crate::domain::offers::{Promotion, StayOption};
 use crate::domain::quote::{
     NightOffer, Quote, QuoteContext, QuoteRefusal, QuotedOption, StayRequest, quote,
 };
+use crate::domain::vat::{VatRegime, included_vat, regime_on};
 
 /// Seeded code of the site's own channel (F006): visitors only see its prices.
 pub const SITE_CHANNEL: &str = "direct";
@@ -42,6 +44,31 @@ pub struct QuoteResult {
     pub promotion: Option<Promotion>,
     /// Options offered for the stay, with their price for this stay.
     pub options: Vec<(QuotedOption, StayOption)>,
+    /// VAT regime in force today (F012).
+    pub vat: VatRegime,
+}
+
+impl QuoteResult {
+    /// VAT included in the stay total, line by line; 0 when not liable.
+    #[must_use]
+    pub fn included_vat(&self) -> u64 {
+        if !self.vat.liable {
+            return 0;
+        }
+        let cents = |amount: u64| i64::try_from(amount).unwrap_or(i64::MAX);
+        let mut lines = vec![
+            cents(self.quote.nights_total),
+            -cents(self.quote.discount),
+            cents(self.quote.cleaning_fee),
+        ];
+        lines.extend(
+            self.options
+                .iter()
+                .filter(|(quoted, _)| quoted.selected)
+                .map(|(quoted, _)| cents(quoted.price)),
+        );
+        u64::try_from(included_vat(&lines, self.vat.rate_bp)).unwrap_or(0)
+    }
 }
 
 /// Why the calendar or a quote cannot be given.
@@ -81,6 +108,7 @@ pub struct QuoteService {
     rules: Arc<HouseRulesService>,
     offers: Arc<OffersService>,
     tax: Arc<TouristTaxService>,
+    vat: Arc<dyn VatRegimeRepository>,
     clock: Arc<dyn Clock>,
 }
 
@@ -98,6 +126,7 @@ impl QuoteService {
         rules: Arc<HouseRulesService>,
         offers: Arc<OffersService>,
         tax: Arc<TouristTaxService>,
+        vat: Arc<dyn VatRegimeRepository>,
         clock: Arc<dyn Clock>,
     ) -> Self {
         Self {
@@ -106,6 +135,7 @@ impl QuoteService {
             rules,
             offers,
             tax,
+            vat,
             clock,
         }
     }
@@ -174,7 +204,11 @@ impl QuoteService {
             },
         )
         .map_err(QuoteError::Refused)?;
+        let vat = regime_on(&self.vat.regimes().await?, today)
+            .cloned()
+            .unwrap_or_else(VatRegime::not_liable);
         Ok(QuoteResult {
+            vat,
             promotion: quote
                 .promotion
                 .and_then(|index| promotions.get(index).cloned()),

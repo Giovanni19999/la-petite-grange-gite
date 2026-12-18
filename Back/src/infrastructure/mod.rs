@@ -13,6 +13,8 @@ pub mod house_rules;
 pub mod http_client;
 pub mod ical;
 pub mod images;
+pub mod invoice_pdf;
+pub mod invoices;
 pub mod mariadb;
 pub mod media;
 pub mod media_files;

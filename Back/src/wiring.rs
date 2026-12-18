@@ -25,6 +25,7 @@ use crate::application::contact::{ContactService, ContactSettings};
 use crate::application::guest_data::GuestDataService;
 use crate::application::house_rules::HouseRulesService;
 use crate::application::ical::IcalService;
+use crate::application::invoices::InvoiceService;
 use crate::application::media::{MediaPorts, MediaService, MediaSettings};
 use crate::application::messaging::{DocumentStore, Mailer, MessagingService, SmsSender};
 use crate::application::offers::OffersService;
@@ -55,6 +56,8 @@ use crate::infrastructure::guest_data::MariaDbGuestData;
 use crate::infrastructure::house_rules::MariaDbHouseRules;
 use crate::infrastructure::ical::{HttpFeeds, MariaDbIcal};
 use crate::infrastructure::images::WebpImageProcessor;
+use crate::infrastructure::invoice_pdf::PdfInvoicePrinter;
+use crate::infrastructure::invoices::MariaDbInvoices;
 use crate::infrastructure::mariadb::{MariaDbProbe, lazy_pool, migrate};
 use crate::infrastructure::media::MariaDbMedia;
 use crate::infrastructure::media_files::FsMediaFiles;
@@ -289,6 +292,7 @@ pub fn spawn_message_worker(state: AppState, interval: Duration) -> tokio::task:
             bookings,
             ical,
             channels,
+            invoices,
             ..
         } = state.clone();
         match messaging.recover_interrupted().await {
@@ -312,6 +316,11 @@ pub fn spawn_message_worker(state: AppState, interval: Duration) -> tokio::task:
                     tracing::error!(%error, "iCal reading round failed");
                 }
                 settle_bookings(&bookings).await;
+                match invoices.issue_due().await {
+                    Ok(0) => {}
+                    Ok(count) => tracing::info!(count, "invoices issued"),
+                    Err(error) => tracing::error!(%error, "cannot issue the due invoices"),
+                }
                 match bookings.send_scheduled().await {
                     Ok(0) => {}
                     Ok(count) => tracing::info!(count, "scheduled messages queued"),
@@ -484,6 +493,23 @@ fn statistics_service(
     ))
 }
 
+/// Builds the VAT and invoices (F012) backed by `MariaDB`.
+fn invoice_service(
+    pool: &MySqlPool,
+    bookings: Arc<BookingService>,
+    statistics: Arc<StatisticsService>,
+) -> Arc<InvoiceService> {
+    let invoices = Arc::new(MariaDbInvoices::new(pool.clone()));
+    Arc::new(InvoiceService::new(
+        invoices.clone(),
+        invoices,
+        Arc::new(PdfInvoicePrinter),
+        bookings,
+        statistics,
+        Arc::new(SystemClock),
+    ))
+}
+
 /// Builds the retention of the guests' data (F018) backed by `MariaDB`.
 fn guest_data_service(pool: &MySqlPool) -> Arc<GuestDataService> {
     Arc::new(GuestDataService::new(
@@ -596,6 +622,7 @@ pub fn app_state(
         house_rules.clone(),
         offers.clone(),
         tourist_tax.clone(),
+        Arc::new(MariaDbInvoices::new(pool.clone())),
         Arc::new(SystemClock),
     ));
     let messaging = Arc::new(MessagingService::new(
@@ -647,8 +674,10 @@ pub fn app_state(
     let contact = contact_service(pool, messaging.clone(), templates.clone(), settings);
     let site_url = settings.bookings.site_url.clone();
     let reviews = review_service(pool, messaging.clone(), templates.clone(), site_url);
+    let statistics = statistics_service(pool, calendar.clone(), pricing.clone());
     Ok(AppState {
-        statistics: statistics_service(pool, calendar.clone(), pricing.clone()),
+        invoices: invoice_service(pool, bookings.clone(), statistics.clone()),
+        statistics,
         guest_data: guest_data_service(pool),
         appearance: appearance_service(pool),
         tourist_tax,
