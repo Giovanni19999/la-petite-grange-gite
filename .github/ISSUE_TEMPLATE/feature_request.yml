@@ -1,0 +1,33 @@
+name: Feature request
+description: Suggest a new feature or a change to an existing one.
+title: "feat: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Features are described in a sheet in `docs/features/` and frozen before they are coded (see [CONTRIBUTING.md](https://github.com/Giovanni19999/la-petite-grange-gite/blob/develop/CONTRIBUTING.md)).
+  - type: textarea
+    id: story
+    attributes:
+      label: User story
+      placeholder: |
+        As an owner / a guest / a visitor,
+        I want …,
+        so that ….
+    validations:
+      required: true
+  - type: textarea
+    id: rules
+    attributes:
+      label: Rules and examples
+      description: What should happen, with concrete examples (dates, amounts, screens).
+  - type: input
+    id: related
+    attributes:
+      label: Related feature sheet or ADR
+      placeholder: F006, ADR-0018
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
