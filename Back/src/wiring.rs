@@ -12,6 +12,7 @@ use sqlx::MySqlPool;
 
 use crate::app_state::AppState;
 use crate::application::admin_accounts::AdminAccounts;
+use crate::application::appearance::AppearanceService;
 use crate::application::auth::{AuthPorts, AuthService, LoginThrottle};
 use crate::application::bookings::{
     BookingPorts, BookingService, BookingServices, BookingSettings,
@@ -40,6 +41,7 @@ use crate::config::{
     SmsProvider,
 };
 use crate::domain::auth::SessionPolicy;
+use crate::infrastructure::appearance::MariaDbAppearance;
 use crate::infrastructure::auth::{
     Argon2Hasher, MariaDbSessions, MariaDbUsers, OsRandom, SystemClock,
 };
@@ -490,6 +492,23 @@ fn guest_data_service(pool: &MySqlPool) -> Arc<GuestDataService> {
     ))
 }
 
+/// Builds the offers and options (F026) backed by `MariaDB`.
+fn offers_service(pool: &MySqlPool) -> Arc<OffersService> {
+    Arc::new(OffersService::new(
+        Arc::new(MariaDbCottages::new(pool.clone())),
+        Arc::new(MariaDbOffers::new(pool.clone())),
+        Arc::new(SystemClock),
+    ))
+}
+
+/// Builds the appearance (F020) backed by `MariaDB`.
+fn appearance_service(pool: &MySqlPool) -> Arc<AppearanceService> {
+    Arc::new(AppearanceService::new(
+        Arc::new(MariaDbAppearance::new(pool.clone())),
+        Arc::new(SystemClock),
+    ))
+}
+
 /// Builds the tourist tax (F011) backed by `MariaDB`.
 fn tourist_tax_service(pool: &MySqlPool) -> Arc<TouristTaxService> {
     Arc::new(TouristTaxService::new(
@@ -569,11 +588,7 @@ pub fn app_state(
     let calendar = Arc::new(calendar_service(pool, availability_max_days));
     let pricing = pricing_service(pool, availability_max_days);
     let house_rules = house_rules_service(pool);
-    let offers = Arc::new(OffersService::new(
-        Arc::new(MariaDbCottages::new(pool.clone())),
-        Arc::new(MariaDbOffers::new(pool.clone())),
-        Arc::new(SystemClock),
-    ));
+    let offers = offers_service(pool);
     let tourist_tax = tourist_tax_service(pool);
     let quotes = Arc::new(QuoteService::new(
         calendar.clone(),
@@ -635,6 +650,7 @@ pub fn app_state(
     Ok(AppState {
         statistics: statistics_service(pool, calendar.clone(), pricing.clone()),
         guest_data: guest_data_service(pool),
+        appearance: appearance_service(pool),
         tourist_tax,
         database: Arc::new(MariaDbProbe::new(pool.clone())),
         auth: Arc::new(auth_service(pool, settings.policy, settings.throttle)?),

@@ -1,5 +1,6 @@
 //! Adapters implementing the application ports (database, external providers).
 
+pub mod appearance;
 pub mod auth;
 pub mod beds24;
 pub mod bookings;

@@ -4,6 +4,7 @@
 //! Business values (delays, percentages, amounts…) are never hard-coded here:
 //! they are received as settings (see `docs/adr/0010-no-business-value-hardcoded.md`).
 
+pub mod appearance;
 pub mod auth;
 pub mod booking;
 pub mod calendar;

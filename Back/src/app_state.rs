@@ -4,6 +4,7 @@ use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use crate::application::appearance::AppearanceService;
 use crate::application::auth::AuthService;
 use crate::application::bookings::BookingService;
 use crate::application::calendar::CalendarService;
@@ -46,6 +47,7 @@ pub struct AppState {
     pub tourist_tax: Arc<TouristTaxService>,
     pub statistics: Arc<StatisticsService>,
     pub guest_data: Arc<GuestDataService>,
+    pub appearance: Arc<AppearanceService>,
     /// Directory of the public media files, served by the API itself in development only
     /// (`SERVE_MEDIA_FILES`); in production Caddy serves them (ADR-0017).
     pub serve_media_dir: Option<PathBuf>,

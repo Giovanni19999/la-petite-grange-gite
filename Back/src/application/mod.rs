@@ -1,6 +1,7 @@
 //! Use cases and ports (traits) that infrastructure adapters implement.
 
 pub mod admin_accounts;
+pub mod appearance;
 pub mod auth;
 pub mod booking_messages;
 pub mod bookings;
