@@ -32,3 +32,4 @@ One sheet per feature, using the [template](000-template.md). A feature is coded
 | [F025](F025-email-and-sms-sending.md) | Email and SMS sending: SMTP server and SMS provider set by the owners | implemented | 0002, 0010, 0019 |
 | [F026](F026-promotions-and-options-by-stay-length.md) | Promotions and options offered by stay length (optional minimum and maximum nights) | implemented | 0008, 0010 |
 | [F027](F027-online-payment.md) | Online payment by card with Stripe: deposit, balance, refunds | implemented | 0005, 0006, 0010, 0019, 0020, 0021, 0024 |
+| [F028](F028-search-engines.md) | Search engines: sitemap, robots.txt, canonical links, sharing previews, structured data | frozen | 0010, 0013, 0017, 0030 |
