@@ -2,6 +2,7 @@
 //!
 //! Handlers stay thin: extract the request, call a use case, map to a DTO.
 
+pub mod appearance;
 pub mod auth;
 pub mod bookings;
 pub mod calendar;
@@ -54,6 +55,8 @@ pub fn router(state: AppState) -> Router {
         )
         .nest("/api/admin/tourist-tax", tourist_tax::admin_routes())
         .nest("/api/admin/statistics", statistics::admin_routes())
+        .nest("/api/appearance", appearance::public_routes())
+        .nest("/api/admin/appearance", appearance::admin_routes())
         .nest("/api/admin/contact-messages", contact::admin_routes())
         .nest("/api/contact", contact::public_routes())
         .nest("/api/admin/reviews", reviews::admin_routes())
