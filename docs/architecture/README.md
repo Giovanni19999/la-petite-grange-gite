@@ -77,7 +77,6 @@ flowchart LR
 | `domain/booking` | booking lifecycle, quote, payment schedule, cancellation, tourist tax |
 | `domain/payment` | online and offline payments, deadlines, refunds |
 | `domain/page` | pages, blocks, block validation |
-| `domain/listing` | listing content per platform |
 | `domain/stats` | occupancy, revenue, average price, cancellations, reviews |
 | `domain/review` | reviews, criteria, moderation, owner replies |
 | `domain/message` | message templates, schedule |
