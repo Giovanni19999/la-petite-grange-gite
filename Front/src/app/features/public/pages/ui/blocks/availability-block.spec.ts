@@ -116,6 +116,7 @@ describe('F004 availability block', () => {
       balance: 0,
       balance_due: null,
       tourist_tax: 1_122,
+      vat: { liable: true, rate_bp: 1000, amount: 3_273, mention: '' },
       contact_path: '/contact',
     });
     await settle();
@@ -125,6 +126,8 @@ describe('F004 availability block', () => {
     expect(quote).toContain('3 nuits');
     expect(root().querySelector('[data-testid="stay-total"]')!.textContent).toMatch(/360/);
     expect(quote).toContain('La totalité est due à la réservation.');
+    // F012-S02: the VAT included in the stay total.
+    expect(root().querySelector('[data-testid="vat"]')!.textContent).toMatch(/dont TVA 32,73/);
     expect(root().querySelector('[data-testid="tourist-tax"]')!.textContent).toMatch(/11,22/);
     // F007: the quote leads to the booking page with the stay.
     const book = root().querySelector<HTMLAnchorElement>('[data-testid="book"]')!;

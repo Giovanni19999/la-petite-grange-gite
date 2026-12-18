@@ -124,6 +124,18 @@ export interface TrackedBooking {
   /** How the tourist tax can be paid on arrival, and whether it was (F011). */
   tourist_tax_methods: ('especes' | 'cheque' | 'virement' | 'lien')[];
   tourist_tax_received: boolean;
+  /** Invoices and credit notes issued (F012); absent from an older answer. */
+  invoices?: GuestInvoice[];
+}
+
+/** An invoice or a credit note of the booking (F012). */
+export interface GuestInvoice {
+  id: number;
+  kind: 'invoice' | 'credit_note';
+  number: string;
+  issued_on: IsoDate;
+  /** All taxes included, in cents; negative for a credit note. */
+  total: number;
 }
 
 /** Public booking API (F007). */
@@ -160,6 +172,10 @@ export class BookingApi {
   /** Gives up the payment: the dates are free again. */
   giveUp(token: string): Observable<void> {
     return this.http.delete<void>(`/api/bookings/${encodeURIComponent(token)}/payment`);
+  }
+
+  invoicePdfUrl(token: string, id: number): string {
+    return `/api/bookings/${encodeURIComponent(token)}/invoices/${id}/pdf`;
   }
 
   changeArrivalTime(token: string, minutes: number): Observable<void> {

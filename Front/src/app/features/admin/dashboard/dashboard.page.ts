@@ -7,6 +7,7 @@ import { LOGIN_PATH } from '../../../core/auth/auth.guard';
 import { AuthStore } from '../../../core/auth/auth.store';
 import { ChannelsApi } from '../channels/data-access/channels.api';
 import { ContactMessagesApi } from '../contact/data-access/contact-messages.api';
+import { InvoicesApi, ThresholdAlert, money } from '../invoices/data-access/invoices.api';
 import { MessagingApi } from '../messaging/data-access/messaging.api';
 import { ReviewsAdminApi } from '../reviews/data-access/reviews-admin.api';
 import { TouristTaxApi } from '../tourist-tax/data-access/tourist-tax.api';
@@ -55,6 +56,7 @@ import { TouristTaxApi } from '../tourist-tax/data-access/tourist-tax.api';
         <a hlmBtn variant="outline" routerLink="/admin/promotions">Promotions et options</a>
         <a hlmBtn variant="outline" routerLink="/admin/statistiques">Statistiques</a>
         <a hlmBtn variant="outline" routerLink="/admin/taxe-de-sejour">Taxe de séjour</a>
+        <a hlmBtn variant="outline" routerLink="/admin/factures">Factures et TVA</a>
         <a hlmBtn variant="outline" routerLink="/admin/regles">Règles du gîte</a>
         <a hlmBtn variant="outline" routerLink="/admin/modeles">Modèles de messages</a>
         <a hlmBtn variant="outline" routerLink="/admin/messages">Envoi des messages</a>
@@ -79,6 +81,17 @@ import { TouristTaxApi } from '../tourist-tax/data-access/tourist-tax.api';
           <a routerLink="/admin/taxe-de-sejour" class="underline">Voir la taxe de séjour</a>
         </p>
       }
+      @if (threshold(); as alert) {
+        <p
+          class="mt-6 rounded-lg border border-amber-500 p-3 text-sm"
+          role="alert"
+          data-testid="threshold"
+        >
+          Le chiffre d'affaires {{ alert.year }} atteint {{ money(alert.turnover) }}, près du seuil
+          de {{ money(alert.threshold) }}.
+          <a routerLink="/admin/factures" class="underline">Voir les factures et la TVA</a>
+        </p>
+      }
       @if (messageProblems() > 0) {
         <p class="mt-6 rounded-lg border border-destructive p-3 text-sm" role="alert">
           {{ messageProblems() }}
@@ -101,6 +114,10 @@ export class DashboardPage {
   private readonly reviews = inject(ReviewsAdminApi);
   private readonly touristTax = inject(TouristTaxApi);
   private readonly channels = inject(ChannelsApi);
+  private readonly invoices = inject(InvoicesApi);
+  protected readonly money = money;
+  /** The year's turnover nears the threshold typed by the owners (F012). */
+  protected readonly threshold = signal<ThresholdAlert | null>(null);
   /** Failed or to-check messages (F025). */
   protected readonly messageProblems = signal(0);
   /** Messages of the contact form to read (F017). */
@@ -119,6 +136,16 @@ export class DashboardPage {
     void this.loadUnread();
     void this.loadWaiting();
     void this.loadRenewal();
+    void this.loadThreshold();
+  }
+
+  private async loadThreshold(): Promise<void> {
+    try {
+      const alert = await firstValueFrom(this.invoices.alert());
+      this.threshold.set(typeof alert?.threshold === 'number' ? alert : null);
+    } catch {
+      this.threshold.set(null);
+    }
   }
 
   private async loadOutage(): Promise<void> {

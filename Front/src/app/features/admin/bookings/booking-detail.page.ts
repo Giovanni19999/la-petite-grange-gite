@@ -11,6 +11,7 @@ import { PaymentInfoApi } from '../house-rules/data-access/payment-info.api';
 import { ApiErrorBody } from '../pages/data-access/admin-pages.models';
 import { euros, parseEuros } from '../prices/data-access/price-math';
 import { RichTextEditor } from '../../../shared/rich-text/rich-text-editor';
+import { BookingInvoices } from '../invoices/ui/booking-invoices';
 import { BookingTax } from '../tourist-tax/ui/booking-tax';
 import { smsCount } from '../templates/data-access/sms-count';
 import { MessageTemplate, TemplatesApi } from '../templates/data-access/templates.api';
@@ -61,7 +62,7 @@ const MESSAGE_STATUS: Record<string, string> = {
 @Component({
   selector: 'app-booking-detail-page',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [DatePipe, RouterLink, HlmButtonImports, RichTextEditor, BookingTax],
+  imports: [DatePipe, RouterLink, HlmButtonImports, RichTextEditor, BookingTax, BookingInvoices],
   template: `
     <section class="mx-auto flex max-w-4xl flex-col gap-6 px-4 py-8">
       <a routerLink="/admin/reservations" class="text-sm text-muted-foreground hover:underline">
@@ -216,6 +217,8 @@ const MESSAGE_STATUS: Record<string, string> = {
             <dd class="text-right font-semibold" data-testid="paid">{{ money(b.amounts.paid) }}</dd>
           </dl>
         </section>
+
+        <app-booking-invoices [booking]="b" />
 
         <section class="flex flex-col gap-3 rounded-lg border p-4">
           <h2 class="font-semibold">Paiements et remboursements</h2>

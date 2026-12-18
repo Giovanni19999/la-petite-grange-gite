@@ -39,6 +39,12 @@ const QUOTE: Quote = {
   balance: 26_000,
   balance_due: '2027-06-10',
   tourist_tax: 1_200,
+  vat: {
+    liable: false,
+    rate_bp: 1000,
+    amount: 0,
+    mention: 'TVA non applicable, art. 293 B du CGI',
+  },
   contact_path: null,
 };
 
@@ -154,6 +160,10 @@ describe('F007 booking and tracking pages', () => {
     const amounts = page().querySelector('[data-testid="amounts"]')!.textContent!;
     expect(amounts).toMatch(/520/);
     expect(amounts).toMatch(/260/);
+    // F012-S01: not liable, the legal mention.
+    expect(page().querySelector('[data-testid="vat"]')!.textContent).toContain(
+      'TVA non applicable, art. 293 B du CGI',
+    );
     const rules = page().querySelector('[data-testid="rules"]')!.textContent!;
     expect(rules).toContain('Arrivée à partir de 16:00');
     expect(rules).toContain('Virement au RIB joint');
@@ -364,6 +374,32 @@ describe('F007 booking and tracking pages', () => {
     http.expectOne('/api/bookings/abc').flush({ ...TRACKED, arrival_time: 1110 });
     await settle();
     expect(page().textContent).toContain('Heure d’arrivée enregistrée');
+  });
+
+  it('F012-S08 tracking page gives the invoices to download', async () => {
+    await harness.navigateByUrl('/reservation/abc');
+    await settle();
+    http.expectOne('/api/bookings/abc').flush({
+      ...TRACKED,
+      status: 'soldee',
+      invoices: [
+        { id: 7, kind: 'invoice', number: 'F-2027-0001', issued_on: '2027-06-01', total: 52_000 },
+      ],
+    });
+    await settle();
+    const invoices = page().querySelector('[data-testid="invoices"]')!;
+    expect(invoices.textContent).toContain('Facture F-2027-0001');
+    expect(invoices.querySelector('a[download]')!.getAttribute('href')).toBe(
+      '/api/bookings/abc/invoices/7/pdf',
+    );
+  });
+
+  it('F012 no invoice, no section', async () => {
+    await harness.navigateByUrl('/reservation/abc');
+    await settle();
+    http.expectOne('/api/bookings/abc').flush({ ...TRACKED, invoices: [] });
+    await settle();
+    expect(page().querySelector('[data-testid="invoices"]')).toBeNull();
   });
 
   it('F007-S14 unknown token', async () => {

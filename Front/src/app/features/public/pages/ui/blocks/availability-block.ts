@@ -47,6 +47,7 @@ const TEXT = {
     deposit: 'Acompte à la réservation',
     balance: (date: string) => `Solde à régler avant le ${date}`,
     allAtBooking: 'La totalité est due à la réservation.',
+    vatIncluded: (amount: string) => `dont TVA ${amount}`,
     tax: 'Taxe de séjour, à régler à l’arrivée',
     minimum: (n: number) => `${n} nuits minimum`,
     refused: 'Ces dates ne sont pas réservables :',
@@ -79,6 +80,7 @@ const TEXT = {
     deposit: 'Deposit at booking',
     balance: (date: string) => `Balance due by ${date}`,
     allAtBooking: 'The full amount is due at booking.',
+    vatIncluded: (amount: string) => `including VAT of ${amount}`,
     tax: 'Tourist tax, paid on arrival',
     minimum: (n: number) => `${n} nights minimum`,
     refused: 'These dates cannot be booked:',
@@ -279,6 +281,11 @@ function firstOf({ year, month }: Month): IsoDate {
             <dd class="text-right font-semibold" data-testid="stay-total">
               {{ money(q.stay_total) }}
             </dd>
+            @if (q.vat; as vat) {
+              <dd class="col-span-2 text-xs text-muted-foreground" data-testid="vat">
+                {{ vat.liable ? t.vatIncluded(money(vat.amount)) : vat.mention }}
+              </dd>
+            }
             <dt>{{ t.deposit }}</dt>
             <dd class="text-right">{{ money(q.deposit) }}</dd>
             @if (q.balance_due) {

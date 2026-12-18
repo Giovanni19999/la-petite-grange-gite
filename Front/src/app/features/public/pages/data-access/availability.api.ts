@@ -63,8 +63,19 @@ export interface Quote {
   balance_due: IsoDate | null;
   /** Paid on arrival, apart from the stay total. */
   tourist_tax: number;
+  /** VAT included in the stay total, or the legal mention (F012). */
+  vat?: QuoteVat;
   /** Page of the contact form (F017); `null` when there is none. */
   contact_path: string | null;
+}
+
+/** VAT of a quote (F012): included when the owners are liable, a mention otherwise. */
+export interface QuoteVat {
+  liable: boolean;
+  rate_bp: number;
+  /** Included in the stay total, in cents. */
+  amount: number;
+  mention: string;
 }
 
 /** Public calendar and quote (F004). */

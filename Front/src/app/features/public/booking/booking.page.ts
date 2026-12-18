@@ -99,6 +99,11 @@ const LABELS: Record<
                 }
                 <dt class="font-semibold">{{ t.total }}</dt>
                 <dd class="text-right font-semibold">{{ eur(q.stay_total) }}</dd>
+                @if (q.vat; as vat) {
+                  <dd class="col-span-2 text-xs text-muted-foreground" data-testid="vat">
+                    {{ vat.liable ? t.vatIncluded(eur(vat.amount)) : vat.mention }}
+                  </dd>
+                }
                 @if (q.balance_due) {
                   <dt>{{ t.deposit }}</dt>
                   <dd class="text-right">{{ eur(q.deposit) }}</dd>

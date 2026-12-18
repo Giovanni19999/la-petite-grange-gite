@@ -87,6 +87,11 @@ export const adminRoutes: Routes = [
         loadComponent: () => import('./appearance/appearance.page').then((m) => m.AppearancePage),
       },
       {
+        path: 'factures',
+        title: 'Factures et TVA - La Petite Grange',
+        loadComponent: () => import('./invoices/invoices.page').then((m) => m.InvoicesPage),
+      },
+      {
         path: 'statistiques',
         title: 'Statistiques - La Petite Grange',
         loadComponent: () => import('./statistics/statistics.page').then((m) => m.StatisticsPage),
