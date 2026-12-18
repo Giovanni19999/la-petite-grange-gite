@@ -26,7 +26,7 @@ so that booking confirmations reach the guests and us without depending on the d
 * **Test buttons**: "Envoyer un e-mail de test" and "Envoyer un SMS de test" send at once (outside the queue) to the notification recipients and show the result, or the error of the server or provider explained in French (address refused, authentication failed, server unreachable, invalid number, no credit…).
 * **Log** on the screen: the last messages (date, channel, recipient, subject or start of the SMS, status, attempts, last error), the failed ones first.
 * **No secret leaks**: the logs and the API responses never contain the SMTP password, the API key nor the body of the messages. The logs only keep the id, channel, status and error kind.
-* Personal data of the queue (recipients, bodies) are kept for the GDPR retention period (F018); until F018, they are kept.
+* Personal data of the queue (recipients, bodies) of a guest are erased with their other data at the end of the retention period (F018).
 * In development, a local mail catcher (Mailpit, `Back/docker-compose.yml`) receives the emails; in tests, fake senders keep the messages in memory, and the SMTP and Brevo adapters are tested against Mailpit and a fake Brevo server.
 * The texts of the messages and when they are sent belong to F016 (editable templates); F007 brings the first two (booking confirmed for the guest, new booking for the owners).
 
@@ -97,3 +97,4 @@ Feature: Email and SMS sending
 
 * v1 (2026-11-21): first version (draft), at the owners' request: booking emails to the guest and to the owners need an SMTP server and SMS.
 * v2 (2026-11-22): frozen. SMS through Brevo (prepared, not yet subscribed: `SMS_PROVIDER=none` until then), secrets only from the environment, queue with unique key, doubling delay and "à vérifier" after a crash, test buttons, Mailpit in development.
+* 2026-12-17: the retention announced for the queue is done by F018 (ADR-0027); no other change.

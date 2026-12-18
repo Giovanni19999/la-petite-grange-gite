@@ -1,7 +1,7 @@
 ---
 id: F018
 title: "Statistics"
-status: frozen
+status: implemented
 version: 2
 adr: [ADR-0007, ADR-0010, ADR-0022, ADR-0026, ADR-0027]
 ---
@@ -132,7 +132,20 @@ Feature: Statistics
 
 | Scenario | Test |
 |---|---|
-| F018-S01 → S12 | to be filled in when implemented |
+| F018-S01 | `Back/src/domain/stats_tests.rs::f018_s01_*`, `Front/src/app/features/admin/statistics/statistics.page.spec.ts` |
+| F018-S02 | `Back/src/domain/stats_tests.rs::f018_s02_*` |
+| F018-S03 | `Back/tests/statistics.rs::f018_s03_s04_s05_s08_*` |
+| F018-S04 | `Back/src/domain/stats_tests.rs::f018_s04_*`, `Back/tests/statistics.rs::f018_s03_s04_s05_s08_*`, `Front/src/app/features/admin/statistics/statistics.page.spec.ts` |
+| F018-S05 | `Back/src/domain/stats_tests.rs::f018_s05_*`, `Back/tests/statistics.rs::f018_s03_s04_s05_s08_*`, `Front/src/app/features/admin/statistics/statistics.page.spec.ts` |
+| F018-S06 | `Back/src/domain/stay_history.rs::f018_s06_*`, `Back/tests/statistics.rs::f018_s06_s09_s11_s12_*`, `Front/src/app/features/admin/statistics/statistics.page.spec.ts` |
+| F018-S07 | `Back/tests/statistics.rs::f018_s07_*`, `Front/src/app/features/admin/statistics/statistics.page.spec.ts` |
+| F018-S08 | `Back/src/domain/stats_tests.rs::f018_s08_*`, `Back/tests/statistics.rs::f018_s03_s04_s05_s08_*`, `Front/src/app/features/admin/statistics/statistics.page.spec.ts` |
+| F018-S09 | `Back/src/domain/stats_tests.rs::f018_s09_*`, `Back/tests/statistics.rs::f018_s06_s09_s11_s12_*` |
+| F018-S10 | `Back/src/domain/stats_tests.rs::f018_s10_*`, `Back/tests/statistics.rs::f018_s10_*`, `Front/src/app/features/admin/statistics/statistics.page.spec.ts` |
+| F018-S11 | `Back/src/domain/stay_history.rs::f018_s11_*`, `Back/tests/statistics.rs::f018_s06_s09_s11_s12_*`, `Front/src/app/features/admin/statistics/statistics.page.spec.ts` |
+| F018-S12 | `Back/tests/statistics.rs::f018_s06_s09_s11_s12_*`, `Front/src/app/features/admin/statistics/statistics.page.spec.ts` |
+
+The screen is refused without the session of an owner: `Back/tests/statistics.rs::f018_the_screen_is_for_the_owners_only`.
 
 ## Changelog
 
