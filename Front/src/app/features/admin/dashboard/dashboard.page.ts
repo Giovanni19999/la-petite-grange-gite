@@ -47,6 +47,7 @@ import { TouristTaxApi } from '../tourist-tax/data-access/tourist-tax.api';
         </a>
         <a hlmBtn variant="outline" routerLink="/admin/pages">Pages du site</a>
         <a hlmBtn variant="outline" routerLink="/admin/medias">Médiathèque</a>
+        <a hlmBtn variant="outline" routerLink="/admin/apparence">Apparence</a>
         <a hlmBtn variant="outline" routerLink="/admin/fermetures">Fermetures</a>
         <a hlmBtn variant="outline" routerLink="/admin/calendriers">Calendriers iCal</a>
         <a hlmBtn variant="outline" routerLink="/admin/plateformes">Plateformes</a>
