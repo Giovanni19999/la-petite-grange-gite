@@ -1,5 +1,10 @@
 import { provideHttpClient, withFetch, withInterceptors } from '@angular/common/http';
-import { ApplicationConfig, provideBrowserGlobalErrorListeners } from '@angular/core';
+import {
+  ApplicationConfig,
+  inject,
+  provideAppInitializer,
+  provideBrowserGlobalErrorListeners,
+} from '@angular/core';
 import { provideClientHydration, withEventReplay } from '@angular/platform-browser';
 import {
   provideRouter,
@@ -11,6 +16,7 @@ import { provideSpartanHlm } from '@spartan-ng/helm/utils';
 
 import { routes } from './app.routes';
 import { apiBaseUrlInterceptor } from './core/api/api-base-url.interceptor';
+import { PublishedTheme } from './shared/theme/published-theme';
 
 export const appConfig: ApplicationConfig = {
   providers: [
@@ -26,5 +32,7 @@ export const appConfig: ApplicationConfig = {
     provideClientHydration(withEventReplay()),
     provideHttpClient(withFetch(), withInterceptors([apiBaseUrlInterceptor])),
     provideSpartanHlm(),
+    // The colours of the published theme, before the first render (F020).
+    provideAppInitializer(() => inject(PublishedTheme).load()),
   ],
 };

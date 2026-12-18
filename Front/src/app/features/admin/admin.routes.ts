@@ -82,6 +82,11 @@ export const adminRoutes: Routes = [
         loadComponent: () => import('./channels/channels.page').then((m) => m.ChannelsPage),
       },
       {
+        path: 'apparence',
+        title: 'Apparence - La Petite Grange',
+        loadComponent: () => import('./appearance/appearance.page').then((m) => m.AppearancePage),
+      },
+      {
         path: 'statistiques',
         title: 'Statistiques - La Petite Grange',
         loadComponent: () => import('./statistics/statistics.page').then((m) => m.StatisticsPage),
