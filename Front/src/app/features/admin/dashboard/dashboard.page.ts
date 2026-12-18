@@ -52,6 +52,7 @@ import { TouristTaxApi } from '../tourist-tax/data-access/tourist-tax.api';
         <a hlmBtn variant="outline" routerLink="/admin/plateformes">Plateformes</a>
         <a hlmBtn variant="outline" routerLink="/admin/tarifs">Tarifs</a>
         <a hlmBtn variant="outline" routerLink="/admin/promotions">Promotions et options</a>
+        <a hlmBtn variant="outline" routerLink="/admin/statistiques">Statistiques</a>
         <a hlmBtn variant="outline" routerLink="/admin/taxe-de-sejour">Taxe de séjour</a>
         <a hlmBtn variant="outline" routerLink="/admin/regles">Règles du gîte</a>
         <a hlmBtn variant="outline" routerLink="/admin/modeles">Modèles de messages</a>
