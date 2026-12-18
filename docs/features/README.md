@@ -16,7 +16,7 @@ One sheet per feature, using the [template](000-template.md). A feature is coded
 | [F009](F009-last-minute-booking.md) | Last-minute booking: 100 % online or bank transfer within 3 days | implemented | 0005, 0006, 0010, 0019, 0020, 0021, 0024 |
 | [F010](F010-cancellation-and-refunds.md) | Cancellation policy, refund due, refunds recorded, guest told | implemented | 0010, 0019, 0020, 0021, 0023 |
 | [F011](F011-tourist-tax.md) | Tourist tax (3-star rate) paid on arrival | implemented | 0010, 0020, 0022, 0025 |
-| [F012](F012-vat-and-invoices.md) | VAT ready (disabled by default), invoices | draft | 0010 |
+| [F012](F012-vat-and-invoices.md) | VAT ready (disabled by default), invoices | frozen | 0010, 0018, 0027, 0029 |
 | [F013](F013-channel-manager-sync.md) | Channel manager synchronisation (Beds24), outage alerts, stopping a platform | implemented | 0007, 0008, 0010, 0019, 0022, 0026 |
 | [F014](F014-ical-import-export.md) | iCal import / export with Airbnb and Booking, conflict alerts | implemented | 0007, 0010, 0019, 0020, 0022 |
 | [F015](F015-reviews.md) | Reviews: criteria /10, moderation, public owner replies | implemented | 0009, 0010, 0019, 0021, 0023 |
