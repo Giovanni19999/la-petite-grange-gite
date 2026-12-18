@@ -30,6 +30,7 @@ use crate::domain::quote::StayRequest;
 use crate::domain::tourist_tax::TaxMethod;
 use crate::http::auth::{AdminUser, ClientIp};
 use crate::http::error::ApiError;
+use crate::http::invoices;
 
 /// Room for the multipart envelope around the document.
 const MULTIPART_OVERHEAD_BYTES: usize = 64 * 1024;
@@ -371,6 +372,8 @@ pub struct TrackResponse {
     hold_until: Option<String>,
     /// Deadline of a last-minute transfer (F009).
     transfer_due: Option<Date>,
+    /// Invoices and credit notes issued (F012).
+    invoices: Vec<invoices::GuestInvoiceResponse>,
 }
 
 async fn track(
@@ -379,6 +382,11 @@ async fn track(
 ) -> Result<Json<TrackResponse>, ApiError> {
     let (booking, changeable) = state.bookings.track(&token).await?;
     let tax = state.tourist_tax.on_arrival(booking.id).await?;
+    let issued = state
+        .invoices
+        .of_booking(booking.id)
+        .await
+        .map_err(ApiError::Internal)?;
     let lang = booking.lang;
     let rules = &booking.conditions.rules;
     Ok(Json(TrackResponse {
@@ -404,6 +412,10 @@ async fn track(
         payable_online: state.bookings.due_now(&booking),
         hold_until: booking.hold_until.map(time_text),
         transfer_due: booking.transfer_due,
+        invoices: issued
+            .into_iter()
+            .map(invoices::GuestInvoiceResponse::from)
+            .collect(),
     }))
 }
 
@@ -437,6 +449,7 @@ async fn check_payment(
     Path(token): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     state.bookings.check_payment(&token).await?;
+    invoices::issue_due(&state).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -451,7 +464,10 @@ async fn payment_webhook(
         .and_then(|value| value.to_str().ok())
         .unwrap_or_default();
     match state.bookings.payment_webhook(signature, &body).await {
-        Ok(()) => Ok(StatusCode::NO_CONTENT),
+        Ok(()) => {
+            invoices::issue_due(&state).await;
+            Ok(StatusCode::NO_CONTENT)
+        }
         Err(PaymentWebhookError::Refused(error)) => {
             tracing::warn!("payment webhook refused: wrong or old signature");
             Err(ApiError::BadRequest(error.to_string()))
@@ -763,6 +779,7 @@ async fn record_payment(
             user.0.id,
         )
         .await?;
+    invoices::issue_due(&state).await;
     Ok(Json(StatusResponse {
         status: status.as_str(),
     }))

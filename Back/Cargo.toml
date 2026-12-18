@@ -37,6 +37,7 @@ hmac = "0.13.0"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
 lettre = { version = "0.11.24", default-features = false, features = ["builder", "smtp-transport", "hostname", "tokio1-rustls-tls"] }
 minijinja = { version = "3.1.0", default-features = false, features = ["serde"] }
+pdf-writer = "0.16.0"
 rand = "0.10.4"
 reqwest = { version = "0.13.5", default-features = false, features = ["form", "json", "rustls-no-provider"] }
 rpassword = "7.5.5"
@@ -51,6 +52,7 @@ tokio = { version = "1.54.1", features = ["full"] }
 tower-http = { version = "0.7.1", features = ["trace", "cors", "fs", "limit"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt", "json"] }
+unicode-normalization = "0.1.26"
 webp = { version = "0.3.1", default-features = false }
 webpki-roots = "1.0.12"
 

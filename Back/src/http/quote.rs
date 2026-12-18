@@ -152,14 +152,37 @@ pub struct QuoteResponse {
     balance_due: Option<Date>,
     /// Paid on arrival, apart from the stay total.
     tourist_tax: u64,
+    /// VAT included or the legal mention (F012).
+    vat: QuoteVat,
     /// Address of the page with the contact form (F017); `null` when there is none.
     contact_path: Option<String>,
 }
 
+#[derive(Debug, Serialize)]
+pub struct QuoteVat {
+    liable: bool,
+    rate_bp: u16,
+    /// Included in the stay total; 0 when not liable.
+    amount: u64,
+    /// Shown when not liable.
+    mention: String,
+}
+
 impl QuoteResponse {
     fn new(result: QuoteResult, contact_path: Option<String>, lang: Lang) -> Self {
+        let vat = QuoteVat {
+            liable: result.vat.liable,
+            rate_bp: result.vat.rate_bp,
+            amount: result.included_vat(),
+            mention: if result.vat.liable {
+                String::new()
+            } else {
+                result.vat.mention.clone()
+            },
+        };
         let quote = result.quote;
         Self {
+            vat,
             nights: quote.nights,
             nights_total: quote.nights_total,
             promotion: result.promotion.map(|promotion| PromotionResponse {

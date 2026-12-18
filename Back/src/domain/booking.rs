@@ -8,6 +8,7 @@ use crate::domain::house_rules::{HouseRules, SLOT_MINUTES, clock_time};
 use crate::domain::messaging::{valid_email, valid_phone};
 use crate::domain::offers::{Promotion, StayOption};
 use crate::domain::page::{Lang, Localized};
+use crate::domain::vat::VatRegime;
 
 /// Last arrival time a guest may choose (23:30).
 const LAST_ARRIVAL: u16 = 23 * 60 + 30;
@@ -382,6 +383,9 @@ pub struct Conditions {
     /// Payment instructions, sanitised HTML.
     pub payment_instructions: Localized,
     pub terms: TermsAcceptance,
+    /// VAT regime in force on the booking day (F012); `None` for a booking made before.
+    #[serde(default)]
+    pub vat: Option<VatRegime>,
 }
 
 /// Why an operation on a booking is refused; the text is shown to the user.

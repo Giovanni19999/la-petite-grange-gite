@@ -12,6 +12,7 @@ pub mod error;
 pub mod health;
 pub mod house_rules;
 pub mod ical;
+pub mod invoices;
 pub mod media;
 pub mod messaging;
 pub mod offers;
@@ -55,6 +56,8 @@ pub fn router(state: AppState) -> Router {
         )
         .nest("/api/admin/tourist-tax", tourist_tax::admin_routes())
         .nest("/api/admin/statistics", statistics::admin_routes())
+        .nest("/api/admin/vat", invoices::vat_routes())
+        .nest("/api/admin/invoices", invoices::admin_routes())
         .nest("/api/appearance", appearance::public_routes())
         .nest("/api/admin/appearance", appearance::admin_routes())
         .nest("/api/admin/contact-messages", contact::admin_routes())
@@ -63,6 +66,7 @@ pub fn router(state: AppState) -> Router {
         .nest("/api/reviews", reviews::public_routes())
         .merge(ical::public_routes())
         .merge(bookings::public_routes())
+        .merge(invoices::public_routes())
         .merge(quote::public_routes());
     // Development only: in production Caddy serves the media files (ADR-0017).
     if let Some(dir) = &state.serve_media_dir {

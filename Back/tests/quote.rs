@@ -109,6 +109,8 @@ async fn f004_s03_exact_quote() {
             "options": [], "options_total": 0, "stay_total": 36000,
             "deposit": 18000, "balance": 18000, "balance_due": arrival - Duration::days(30),
             "tourist_tax": 1122,
+            "vat": { "liable": false, "rate_bp": 1000, "amount": 0,
+                     "mention": "TVA non applicable, art. 293 B du CGI" },
             "contact_path": "/contact"
         })
     );
