@@ -66,3 +66,4 @@ Feature: Frontend foundation
 ## Changelog
 
 * v1 (2026-11-20): first version.
+* 2026-12-18: the colours of the theme moved from `styles.css` to the catalogue of F020 (ADR-0028), written on `<html>` by the server rendering; still light only.
