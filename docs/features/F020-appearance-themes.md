@@ -1,7 +1,7 @@
 ---
 id: F020
 title: "Appearance: predefined light themes (blue default)"
-status: frozen
+status: implemented
 version: 2
 adr: [ADR-0004, ADR-0009, ADR-0013, ADR-0028]
 ---
@@ -66,7 +66,15 @@ Feature: Appearance themes
 
 | Scenario | Test |
 |---|---|
-| F020-S01 → S07 | to be filled in when implemented |
+| F020-S01 | `Back/src/domain/appearance.rs::f020_s01_*`, `Back/tests/appearance.rs::f020_s01_s03_s04_s07_*`, `Front/src/app/shared/theme/themes.spec.ts`, `Front/src/app/shared/theme/published-theme.spec.ts` |
+| F020-S02 | `Front/src/app/features/admin/appearance/appearance.page.spec.ts` |
+| F020-S03 | `Back/tests/appearance.rs::f020_s01_s03_s04_s07_*`, `Front/src/app/shared/theme/published-theme.spec.ts`, `Front/src/app/features/admin/appearance/appearance.page.spec.ts` |
+| F020-S04 | `Back/tests/appearance.rs::f020_s01_s03_s04_s07_*`, `Front/src/app/features/admin/appearance/appearance.page.spec.ts` |
+| F020-S05 | `Front/src/app/shared/theme/themes.spec.ts` |
+| F020-S06 | `Front/src/app/shared/theme/themes.spec.ts`, `Front/scripts/check-ssr.mjs` (F021-S02) |
+| F020-S07 | `Back/src/domain/appearance.rs::f020_s07_*`, `Back/tests/appearance.rs::f020_s01_s03_s04_s07_*`, `Front/src/app/shared/theme/themes.spec.ts` |
+
+Only the owners publish a theme: `Back/tests/appearance.rs::f020_only_the_owners_publish_a_theme`. The server-rendered HTML carrying the published theme was checked in the browser (French and English home pages, device in dark mode).
 
 ## Changelog
 

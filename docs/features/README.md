@@ -24,7 +24,7 @@ One sheet per feature, using the [template](000-template.md). A feature is coded
 | [F017](F017-contact-form.md) | Contact form with owner notification (Reply-To) | implemented | 0009, 0010, 0019, 0021 |
 | [F018](F018-statistics.md) | Statistics | implemented | 0007, 0010, 0022, 0026, 0027 |
 | [F019](F019-listing-content-per-platform.md) | Listing content per platform (assisted mode) | draft | 0007, 0017 |
-| [F020](F020-appearance-themes.md) | Appearance: predefined light themes (blue default) | frozen | 0004, 0009, 0013, 0028 |
+| [F020](F020-appearance-themes.md) | Appearance: predefined light themes (blue default) | implemented | 0004, 0009, 0013, 0028 |
 | [F021](F021-frontend-foundation.md) | Frontend foundation: Angular SSR, light blue theme, public and admin areas | implemented | 0004 |
 | [F022](F022-containers.md) | Containers: API and front end in separate images, behind Caddy | implemented | 0012 |
 | [F023](F023-page-editor.md) | Visual page editor in the admin (preview, drag and drop, FR/EN, publish dialog) | implemented | 0009, 0015 |
