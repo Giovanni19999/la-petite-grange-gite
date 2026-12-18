@@ -1,7 +1,7 @@
 ---
 id: F012
 title: "VAT ready (disabled by default), invoices"
-status: frozen
+status: implemented
 version: 2
 adr: [ADR-0010, ADR-0018, ADR-0027, ADR-0029]
 ---
@@ -99,9 +99,19 @@ Feature: VAT and invoices
 
 | Scenario | Test |
 |---|---|
-| F012-S01 → S08 | to be filled in when implemented |
+| F012-S01 | `Back/src/domain/invoice.rs::f012_s01_*`, `Back/src/infrastructure/invoice_pdf.rs::f012_s01_*`, `Back/tests/invoices.rs::f012_s01_s08_*`, `Front/src/app/features/public/booking/booking.page.spec.ts` (F007-S01) |
+| F012-S02 | `Back/src/domain/vat.rs::f012_s02_*`, `Back/src/domain/invoice.rs::f012_s02_*`, `Back/src/infrastructure/invoice_pdf.rs::f012_s02_*`, `Back/tests/invoices.rs::f012_s02_s03_*`, `Front/src/app/features/admin/invoices/invoices.page.spec.ts`, `Front/src/app/features/public/pages/ui/blocks/availability-block.spec.ts` |
+| F012-S03 | `Back/src/domain/vat.rs::f012_s03_*`, `Back/tests/invoices.rs::f012_s02_s03_*`, `Front/src/app/features/admin/invoices/invoices.page.spec.ts` |
+| F012-S04 | `Back/src/domain/invoice.rs::f012_s04_*`, `Back/tests/invoices.rs::f012_s04_s05_*`, `Front/src/app/features/admin/invoices/invoices.page.spec.ts`, `Front/src/app/features/admin/invoices/ui/booking-invoices.spec.ts` |
+| F012-S05 | `Back/tests/invoices.rs::f012_s04_s05_*`, `Front/src/app/features/admin/invoices/invoices.page.spec.ts` |
+| F012-S06 | `Back/tests/invoices.rs::f012_s06_*`, `Front/src/app/features/admin/invoices/invoices.page.spec.ts`, `Front/src/app/features/admin/dashboard/dashboard.page.spec.ts` |
+| F012-S07 | `Back/src/domain/invoice.rs::f012_s07_*`, `Back/tests/invoices.rs::f012_s07_*`, `Front/src/app/features/admin/invoices/invoices.page.spec.ts`, `Front/src/app/features/admin/invoices/ui/booking-invoices.spec.ts` |
+| F012-S08 | `Back/tests/invoices.rs::f012_s01_s08_*`, `Front/src/app/features/public/booking/booking.page.spec.ts` |
+
+Only the owners see the VAT and the invoices: `Back/tests/invoices.rs::f012_only_the_owners_see_the_vat`. A guest's link never gives another booking's invoice: `Back/tests/invoices.rs::f012_s01_s08_*`. The screens and a real PDF were checked in the browser.
 
 ## Changelog
 
 * v1 (2026-11-20): first version (draft).
 * v2 (2026-12-18): frozen. Dated regimes starting today at the earliest; issuer typed by the owners; automatic invoice once paid; credit notes with their own sequence; PDF written by the API (ADR-0029); invoices kept after anonymisation; tracking page download; no contract PDF.
+* v2 (2026-12-18): implemented. The PDF is kept in the invoice row; the tracking answer lists the guest's invoices.
