@@ -11,11 +11,14 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 use crate::app_state::AppState;
+use crate::application::pages::PublicPage;
 use crate::application::pages::{MenuEntry, PageError, PageId, PageVersion, StoredPage};
 use crate::domain::page::{Block, BlockKind, ChangeSummary, HeroMode, Lang, MediaId, PageContent};
+use crate::domain::seo::page_path;
 use crate::http::auth::AdminUser;
 use crate::http::error::ApiError;
 use crate::http::media::{ImageMap, public_image};
+use crate::http::seo::page_meta_json;
 
 /// Public routes, mounted under `/api/pages`.
 pub fn public_routes() -> Router<AppState> {
@@ -85,12 +88,7 @@ fn default_lang() -> Lang {
 
 /// Public URL of a page in a language (ADR-0013): French at the root, English under `/en`.
 pub(crate) fn public_path(content: &PageContent, is_home: bool, lang: Lang) -> String {
-    match (lang, is_home) {
-        (Lang::Fr, true) => "/".to_owned(),
-        (Lang::En, true) => "/en".to_owned(),
-        (Lang::Fr, false) => format!("/{}", content.settings.slug.fr),
-        (Lang::En, false) => format!("/en/{}", content.settings.slug.en),
-    }
+    page_path(content, is_home, lang)
 }
 
 #[derive(Debug, Serialize)]
@@ -120,9 +118,13 @@ pub struct PublicPageResponse {
     lang: Lang,
     title: String,
     meta_description: String,
-    /// URL of the same page in each language (`hreflang`, language switch).
+    /// URL of the same page in each language (language switch).
     alternates: Value,
     blocks: Vec<Value>,
+    /// What the page tells search engines (F028): `canonical_url`, `alternate_urls`,
+    /// `indexable`, `share_image`, `structured_data`.
+    #[serde(flatten)]
+    search: Value,
 }
 
 /// An image of the media library in `lang`, or `null` when it no longer exists.
@@ -231,6 +233,22 @@ fn public_block(block: &Block, lang: Lang, images: &ImageMap) -> Value {
     value
 }
 
+/// A published page in `lang`, with its images and what it tells search engines.
+async fn public_response(
+    state: &AppState,
+    found: &PublicPage,
+    lang: Lang,
+) -> Result<PublicPageResponse, ApiError> {
+    let images = state
+        .media
+        .public_images(&found.content.media_ids())
+        .await?;
+    let meta = state.seo.page_meta(found, lang).await?;
+    let mut response = public_page(&found.page, &found.content, lang, &images);
+    response.search = page_meta_json(&meta);
+    Ok(response)
+}
+
 fn public_page(
     page: &StoredPage,
     content: &PageContent,
@@ -238,6 +256,7 @@ fn public_page(
     images: &ImageMap,
 ) -> PublicPageResponse {
     PublicPageResponse {
+        search: Value::Object(serde_json::Map::new()),
         lang,
         title: content.settings.title.get(lang).to_owned(),
         meta_description: content.settings.meta_description.get(lang).to_owned(),
@@ -259,16 +278,7 @@ async fn home(
     Query(query): Query<LangQuery>,
 ) -> Result<Json<PublicPageResponse>, ApiError> {
     let found = state.pages.public_home().await?.ok_or(ApiError::NotFound)?;
-    let images = state
-        .media
-        .public_images(&found.content.media_ids())
-        .await?;
-    Ok(Json(public_page(
-        &found.page,
-        &found.content,
-        query.lang,
-        &images,
-    )))
+    Ok(Json(public_response(&state, &found, query.lang).await?))
 }
 
 async fn by_slug(
@@ -281,16 +291,7 @@ async fn by_slug(
         .public_page(query.lang, &slug)
         .await?
         .ok_or(ApiError::NotFound)?;
-    let images = state
-        .media
-        .public_images(&found.content.media_ids())
-        .await?;
-    Ok(Json(public_page(
-        &found.page,
-        &found.content,
-        query.lang,
-        &images,
-    )))
+    Ok(Json(public_response(&state, &found, query.lang).await?))
 }
 
 // ----- Admin -----

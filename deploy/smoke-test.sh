@@ -31,6 +31,8 @@ check F022-S01 "home page rendered on the server (F002-S01)" bash -c "curl -s '$
 check F002-S01 "English page rendered on the server" bash -c "curl -s '$BASE_URL/en/the-cottage' | grep -q 'The cottage'"
 check F002-S03 "unknown page is 404" test "$(status_of /page-inconnue)" = "404"
 check F022-S02 "unknown page is 404" test "$(status_of /does-not-exist)" = "404"
+check F028-S01 "robots.txt served by the API" bash -c "curl -s '$BASE_URL/robots.txt' | grep -q '^User-agent: \*'"
+check F028-S03 "sitemap.xml lists the home page" bash -c "curl -s '$BASE_URL/sitemap.xml' | grep -q '<urlset'"
 
 # F003-S09: media files are served by the proxy with a long immutable cache. A tiny file is
 # copied into the media volume through the API container (it has no shell).

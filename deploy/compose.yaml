@@ -41,6 +41,8 @@ services:
       BREVO_API_KEY: ${BREVO_API_KEY:-}
       # Direct bookings (F007, ADR-0020): links of the emails, online payment (F027, ADR-0024).
       SITE_URL: ${SITE_URL:-http://localhost:8000}
+      # Search engines (F028, ADR-0030): robots.txt, sitemap.xml and noindex.
+      SEARCH_INDEXING: ${SEARCH_INDEXING:-false}
       PAYMENT_PROVIDER: ${PAYMENT_PROVIDER:-none}
       PAYMENT_MODE: ${PAYMENT_MODE:-sandbox}
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}

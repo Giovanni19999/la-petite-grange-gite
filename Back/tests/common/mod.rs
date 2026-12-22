@@ -120,10 +120,34 @@ impl TestApp {
         Self::start_app(senders, PaymentProvider::None, ChannelManagerProvider::None).await
     }
 
+    /// Same as [`TestApp::start`], with search engines let in (F028, `SEARCH_INDEXING=true`).
+    pub async fn start_indexed() -> Self {
+        let senders = Senders {
+            mailer: Arc::new(MemoryMailer::default()),
+            sms: Arc::new(MemorySms::default()),
+        };
+        Self::start_full(
+            senders,
+            PaymentProvider::None,
+            ChannelManagerProvider::None,
+            true,
+        )
+        .await
+    }
+
     async fn start_app(
         senders: Senders,
         payment_provider: PaymentProvider,
         channel_manager: ChannelManagerProvider,
+    ) -> Self {
+        Self::start_full(senders, payment_provider, channel_manager, false).await
+    }
+
+    async fn start_full(
+        senders: Senders,
+        payment_provider: PaymentProvider,
+        channel_manager: ChannelManagerProvider,
+        search_indexing: bool,
     ) -> Self {
         let container = Mariadb::default().start().await.unwrap();
         let host = container.get_host().await.unwrap();
@@ -178,6 +202,7 @@ impl TestApp {
                     window: Duration::minutes(60),
                 },
                 channel_manager,
+                search_indexing,
             },
             senders,
         )

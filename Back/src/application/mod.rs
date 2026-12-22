@@ -23,6 +23,7 @@ pub mod payment_gateway;
 pub mod pricing;
 pub mod quote;
 pub mod reviews;
+pub mod seo;
 pub mod spreadsheet;
 pub mod statistics;
 pub mod templates;

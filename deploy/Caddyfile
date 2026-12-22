@@ -15,6 +15,12 @@
 		reverse_proxy api:8080
 	}
 
+	# Search engines (F028, ADR-0030): built by the API from the published pages.
+	@search path /robots.txt /sitemap.xml
+	handle @search {
+		reverse_proxy api:8080
+	}
+
 	# Media library (F003, ADR-0017): file names change with the content, cache for a year.
 	handle_path /uploads/* {
 		root * /srv/uploads

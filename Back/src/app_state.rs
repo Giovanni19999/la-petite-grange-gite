@@ -22,6 +22,7 @@ use crate::application::pages::PageService;
 use crate::application::pricing::PricingService;
 use crate::application::quote::QuoteService;
 use crate::application::reviews::ReviewService;
+use crate::application::seo::SeoService;
 use crate::application::statistics::StatisticsService;
 use crate::application::templates::TemplatesService;
 use crate::application::tourist_tax::TouristTaxService;
@@ -50,6 +51,7 @@ pub struct AppState {
     pub guest_data: Arc<GuestDataService>,
     pub appearance: Arc<AppearanceService>,
     pub invoices: Arc<InvoiceService>,
+    pub seo: Arc<SeoService>,
     /// Directory of the public media files, served by the API itself in development only
     /// (`SERVE_MEDIA_FILES`); in production Caddy serves them (ADR-0017).
     pub serve_media_dir: Option<PathBuf>,

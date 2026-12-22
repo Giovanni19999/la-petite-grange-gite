@@ -22,6 +22,7 @@ pub mod payment;
 pub mod pricing;
 pub mod quote;
 pub mod review;
+pub mod seo;
 pub mod stats;
 pub mod stay_history;
 pub mod templates;

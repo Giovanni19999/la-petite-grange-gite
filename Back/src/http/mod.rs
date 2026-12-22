@@ -20,6 +20,7 @@ pub mod pages;
 pub mod pricing;
 pub mod quote;
 pub mod reviews;
+pub mod seo;
 pub mod server;
 pub mod statistics;
 pub mod templates;
@@ -64,6 +65,8 @@ pub fn router(state: AppState) -> Router {
         .nest("/api/contact", contact::public_routes())
         .nest("/api/admin/reviews", reviews::admin_routes())
         .nest("/api/reviews", reviews::public_routes())
+        .nest("/api/admin/seo", seo::admin_routes())
+        .merge(seo::root_routes())
         .merge(ical::public_routes())
         .merge(bookings::public_routes())
         .merge(invoices::public_routes())
