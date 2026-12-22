@@ -126,12 +126,29 @@ export type PublicBlock =
   | ContactBlock
   | ReviewsBlock;
 
+/** Image of the sharing previews, at an absolute address (F028). */
+export interface ShareImage {
+  url: string;
+  width: number;
+  height: number;
+  alt: string;
+}
+
 export interface PublicPage {
   lang: Lang;
   title: string;
   meta_description: string;
+  /** Relative paths of the page in each language (language switch). */
   alternates: Record<Lang, string>;
   blocks: PublicBlock[];
+  /** What the page tells search engines (F028, ADR-0030), absolute addresses from the API. */
+  canonical_url?: string;
+  alternate_urls?: Record<Lang | 'x-default', string>;
+  /** `false` while search engines are kept out (`SEARCH_INDEXING`). */
+  indexable?: boolean;
+  share_image?: ShareImage | null;
+  /** Structured data of the home page (schema.org `LodgingBusiness`), or `null`. */
+  structured_data?: Record<string, unknown> | null;
 }
 
 export interface MenuItem {

@@ -1,6 +1,8 @@
 import { ChangeDetectionStrategy, Component, RESPONSE_INIT, inject } from '@angular/core';
 import { RouterLink } from '@angular/router';
 
+import { SearchTags } from '../pages/data-access/search-tags';
+
 /** Shown for any unknown URL; sets the HTTP status to 404 when rendered on the server. */
 @Component({
   selector: 'app-not-found-page',
@@ -22,5 +24,7 @@ export class NotFoundPage {
     if (response) {
       response.status = 404;
     }
+    // Never indexed, no address of its own (F028-S09).
+    inject(SearchTags).hide();
   }
 }

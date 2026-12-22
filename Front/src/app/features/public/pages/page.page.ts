@@ -4,7 +4,8 @@ import { Meta, Title } from '@angular/platform-browser';
 
 import { NotFoundPage } from '../not-found/not-found.page';
 import { CurrentPage } from './data-access/current-page';
-import { Lang, PublicPage } from './data-access/pages.models';
+import { PublicPage } from './data-access/pages.models';
+import { SearchTags } from './data-access/search-tags';
 import { BlockRenderer, firstImageBlock } from './ui/blocks/block-renderer';
 
 const SITE_NAME = 'La Petite Grange';
@@ -42,6 +43,7 @@ export class PageView {
   private readonly meta = inject(Meta);
   private readonly document = inject(DOCUMENT);
   private readonly current = inject(CurrentPage);
+  private readonly search = inject(SearchTags);
 
   constructor() {
     effect(() => {
@@ -50,23 +52,11 @@ export class PageView {
       if (!page) {
         return;
       }
-      this.title.setTitle(page.title === SITE_NAME ? SITE_NAME : `${page.title} - ${SITE_NAME}`);
+      const title = page.title === SITE_NAME ? SITE_NAME : `${page.title} - ${SITE_NAME}`;
+      this.title.setTitle(title);
       this.meta.updateTag({ name: 'description', content: page.meta_description });
       this.document.documentElement.lang = page.lang;
-      this.setAlternates(page.alternates);
+      this.search.apply(page, title);
     });
-  }
-
-  /** `<link rel="alternate" hreflang>` for search engines. */
-  private setAlternates(alternates: Record<Lang, string>): void {
-    const head = this.document.head;
-    head.querySelectorAll('link[rel="alternate"][hreflang]').forEach((link) => link.remove());
-    for (const lang of ['fr', 'en'] as const) {
-      const link = this.document.createElement('link');
-      link.rel = 'alternate';
-      link.hreflang = lang;
-      link.href = alternates[lang];
-      head.appendChild(link);
-    }
   }
 }
