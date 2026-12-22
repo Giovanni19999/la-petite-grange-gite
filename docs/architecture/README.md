@@ -80,6 +80,7 @@ flowchart LR
 | `domain/stats` | occupancy, revenue, average price, cancellations, reviews |
 | `domain/review` | reviews, criteria, moderation, owner replies |
 | `domain/message` | message templates, schedule |
+| `domain/seo` | robots.txt, sitemap, canonical and alternate addresses, structured data (F028) |
 
 Rule: `domain` depends on nothing external; the driving adapters `http` and `cli` contain no business logic and no SQL; `wiring` assembles the adapters and owns the infrastructure lifecycle; `main.rs` only parses the command and hands over.
 

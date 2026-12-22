@@ -1,7 +1,7 @@
 ---
 id: F028
 title: "Search engines: sitemap, robots.txt, canonical links, sharing previews, structured data"
-status: frozen
+status: implemented
 version: 1
 adr: [ADR-0010, ADR-0013, ADR-0017, ADR-0030]
 ---
@@ -113,8 +113,18 @@ Feature: Search engines
 
 | Scenario | Test |
 |---|---|
-| F028-S01 → S10 | to be filled in when implemented |
+| F028-S01 | `Back/src/domain/seo.rs::f028_s01_*`, `Back/src/config.rs::f028_s01_*`, `Back/tests/seo.rs::f028_s01_*`, `Front/src/app/features/public/pages/data-access/search-tags.spec.ts`, `Front/src/app/features/admin/seo/seo.page.spec.ts` |
+| F028-S02 | `Back/src/domain/seo.rs::f028_s02_*`, `Back/tests/seo.rs::f028_s02_*` |
+| F028-S03 | `Back/src/domain/seo.rs::f028_s03_*`, `Back/tests/seo.rs::f028_s03_s04_*` |
+| F028-S04 | `Back/tests/seo.rs::f028_s03_s04_*` |
+| F028-S05 | `Back/src/domain/seo.rs::f028_s05_*`, `Back/tests/seo.rs::f028_s05_*`, `Front/src/app/features/public/pages/data-access/search-tags.spec.ts` |
+| F028-S06 | `Back/src/domain/seo.rs::f028_s06_*`, `Back/src/application/seo.rs::f028_s06_*`, `Back/tests/seo.rs::f028_s06_*`, `Front/src/app/features/public/pages/data-access/search-tags.spec.ts` |
+| F028-S07 | `Back/src/domain/seo.rs::f028_s07_*`, `Back/tests/seo.rs::f028_s07_s08_*`, `Front/src/app/features/public/pages/data-access/search-tags.spec.ts` |
+| F028-S08 | `Back/src/domain/seo.rs::f028_s08_*`, `Back/tests/seo.rs::f028_s07_s08_*` |
+| F028-S09 | `Front/src/app/features/public/pages/data-access/search-tags.spec.ts` |
+| F028-S10 | `Back/src/domain/seo.rs::f028_s10_*`, `Back/tests/seo.rs::f028_s10_*`, `Front/src/app/features/admin/seo/seo.page.spec.ts` |
 
 ## Changelog
 
 * v1 (2026-12-18): first version, frozen.
+* v1 (2026-12-22): implemented. The private English paths are `/en/booking/` and `/en/review/`.
