@@ -34,6 +34,7 @@ use crate::application::payment_gateway::{NoPayment, PaymentGateway};
 use crate::application::pricing::{PricingPorts, PricingService};
 use crate::application::quote::QuoteService;
 use crate::application::reviews::{ReviewPorts, ReviewService};
+use crate::application::seo::{SeoService, SeoSources};
 use crate::application::statistics::StatisticsService;
 use crate::application::templates::TemplatesService;
 use crate::application::tourist_tax::TouristTaxService;
@@ -66,6 +67,7 @@ use crate::infrastructure::offers::MariaDbOffers;
 use crate::infrastructure::pages::MariaDbPages;
 use crate::infrastructure::pricing::MariaDbPricing;
 use crate::infrastructure::reviews::MariaDbReviews;
+use crate::infrastructure::seo::MariaDbSearchSettings;
 use crate::infrastructure::sms::{BrevoSms, NoSms};
 use crate::infrastructure::smtp::SmtpMailer;
 use crate::infrastructure::statistics::MariaDbStatistics;
@@ -564,6 +566,8 @@ pub struct StateSettings {
     pub bookings: BookingConfig,
     pub contact: ContactConfig,
     pub channel_manager: ChannelManagerProvider,
+    /// Let search engines in (F028).
+    pub search_indexing: bool,
 }
 
 impl StateSettings {
@@ -578,6 +582,7 @@ impl StateSettings {
             bookings: config.bookings.clone(),
             contact: config.contact,
             channel_manager: config.channel_manager.clone(),
+            search_indexing: config.search_indexing,
         }
     }
 }
@@ -591,6 +596,45 @@ fn pricing_service(pool: &MySqlPool, max_days: u32) -> Arc<PricingService> {
             clock: Arc::new(SystemClock),
         },
         max_days,
+    ))
+}
+
+/// Builds the message sending (F025) backed by `MariaDB`.
+fn messaging_service(
+    pool: &MySqlPool,
+    senders: Senders,
+    documents: Arc<dyn DocumentStore>,
+) -> Arc<MessagingService> {
+    Arc::new(MessagingService::new(
+        Arc::new(MariaDbMessages::new(pool.clone())),
+        senders.mailer,
+        senders.sms,
+        documents,
+        Arc::new(SystemClock),
+    ))
+}
+
+/// Builds the search engine use cases (F028) backed by `MariaDB`, reading the pages, the
+/// media library and the classification of the tourist tax settings.
+fn seo_service(
+    pool: &MySqlPool,
+    (pages, media, tourist_tax): (
+        &Arc<PageService>,
+        &Arc<MediaService>,
+        &Arc<TouristTaxService>,
+    ),
+    settings: &StateSettings,
+) -> Arc<SeoService> {
+    Arc::new(SeoService::new(
+        Arc::new(MariaDbSearchSettings::new(pool.clone())),
+        SeoSources {
+            pages: pages.clone(),
+            media: media.clone(),
+            tourist_tax: tourist_tax.clone(),
+        },
+        Arc::new(SystemClock),
+        &settings.bookings.site_url,
+        settings.search_indexing,
     ))
 }
 
@@ -625,13 +669,7 @@ pub fn app_state(
         Arc::new(MariaDbInvoices::new(pool.clone())),
         Arc::new(SystemClock),
     ));
-    let messaging = Arc::new(MessagingService::new(
-        Arc::new(MariaDbMessages::new(pool.clone())),
-        senders.mailer,
-        senders.sms,
-        documents.clone(),
-        Arc::new(SystemClock),
-    ));
+    let messaging = messaging_service(pool, senders, documents.clone());
     let templates = Arc::new(TemplatesService::new(
         Arc::new(MariaDbTemplates::new(pool.clone())),
         Arc::new(SystemClock),
@@ -675,6 +713,12 @@ pub fn app_state(
     let site_url = settings.bookings.site_url.clone();
     let reviews = review_service(pool, messaging.clone(), templates.clone(), site_url);
     let statistics = statistics_service(pool, calendar.clone(), pricing.clone());
+    let pages = Arc::new(PageService::new(
+        Arc::new(MariaDbPages::new(pool.clone())),
+        Arc::new(SystemClock),
+        media.clone(),
+    ));
+    let seo = seo_service(pool, (&pages, &media, &tourist_tax), settings);
     Ok(AppState {
         invoices: invoice_service(pool, bookings.clone(), statistics.clone()),
         statistics,
@@ -683,11 +727,8 @@ pub fn app_state(
         tourist_tax,
         database: Arc::new(MariaDbProbe::new(pool.clone())),
         auth: Arc::new(auth_service(pool, settings.policy, settings.throttle)?),
-        pages: Arc::new(PageService::new(
-            Arc::new(MariaDbPages::new(pool.clone())),
-            Arc::new(SystemClock),
-            media.clone(),
-        )),
+        pages,
+        seo,
         media,
         calendar,
         pricing,

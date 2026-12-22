@@ -25,6 +25,7 @@ pub mod online_payments;
 pub mod pages;
 pub mod pricing;
 pub mod reviews;
+pub mod seo;
 pub mod sms;
 pub mod smtp;
 pub mod statistics;

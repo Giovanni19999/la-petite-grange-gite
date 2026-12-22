@@ -194,6 +194,29 @@ impl PageService {
         Ok(entries)
     }
 
+    /// Every published page, home first, then by menu order (sitemap, F028).
+    ///
+    /// # Errors
+    ///
+    /// Infrastructure errors.
+    pub async fn published(&self) -> anyhow::Result<Vec<PublicPage>> {
+        let mut pages: Vec<PublicPage> = self
+            .pages
+            .all()
+            .await?
+            .into_iter()
+            .filter_map(Self::public)
+            .collect();
+        pages.sort_by_key(|page| {
+            (
+                !page.page.is_home,
+                page.content.settings.menu_order,
+                page.page.id.0,
+            )
+        });
+        Ok(pages)
+    }
+
     /// First published page (home first, then by menu order) showing a contact form (F017).
     ///
     /// # Errors

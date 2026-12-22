@@ -204,6 +204,8 @@ pub struct Config {
     pub contact: ContactConfig,
     /// Exchanges with the platforms.
     pub channel_manager: ChannelManagerProvider,
+    /// Let search engines in (`SEARCH_INDEXING`, F028, ADR-0030): production only.
+    pub search_indexing: bool,
 }
 
 /// Configuration error, always naming the faulty variable.
@@ -364,6 +366,7 @@ impl Config {
             bookings: booking_config(&lookup)?,
             contact: contact_config(&lookup)?,
             channel_manager: channel_manager_config(&lookup)?,
+            search_indexing: boolean(&lookup, "SEARCH_INDEXING", "false")?,
         })
     }
 }
@@ -689,6 +692,25 @@ mod tests {
         assert_eq!(config.bookings.attempt_window, Duration::minutes(60));
         assert_eq!(config.contact.max_messages, 5);
         assert_eq!(config.contact.window, Duration::minutes(60));
+        assert!(!config.search_indexing);
+    }
+
+    #[test]
+    fn f028_s01_search_indexing_must_be_true_or_false() {
+        let config = |value: &'static str| {
+            let mut pairs = VALID.to_vec();
+            pairs.push(("SEARCH_INDEXING", value));
+            Config::from_lookup(lookup_from(&pairs))
+        };
+        assert!(config("true").expect("valid").search_indexing);
+        assert!(!config("false").expect("valid").search_indexing);
+        assert!(matches!(
+            config("yes"),
+            Err(ConfigError::Invalid {
+                variable: "SEARCH_INDEXING",
+                ..
+            })
+        ));
     }
 
     #[test]
